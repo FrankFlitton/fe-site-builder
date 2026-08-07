@@ -14,6 +14,7 @@ export type ThemeBorder = "none" | "subtle" | "strong";
 export type ThemeImageTreatment = "natural" | "warm" | "monochrome" | "duotone";
 export type ThemeMotion = "none" | "subtle";
 export type ThemeTypography = "display" | "editorial" | "technical";
+export type ThemeAppearance = "default" | "inverted";
 
 /**
  * Flat semantic color slots, resolved to CSS custom properties at render
@@ -51,11 +52,60 @@ export interface SiteTheme {
 /** A section may override a bounded subset of the site theme, cascading to descendants. */
 export interface SectionThemeOverride {
   color?: Partial<SiteThemeColor>;
+  /** Inverted resolves to a strong surface with inverse text tokens. */
+  appearance?: ThemeAppearance;
   typography?: ThemeTypography;
   space?: ThemeSpace;
   shape?: Partial<ThemeShape>;
   imageTreatment?: ThemeImageTreatment;
   motion?: ThemeMotion;
+}
+
+const THEME_COLOR_KEYS: Array<keyof SiteThemeColor> = [
+  "canvas",
+  "surfaceDefault",
+  "surfaceSubdued",
+  "surfaceStrong",
+  "contentPrimary",
+  "contentSecondary",
+  "contentInverse",
+  "actionPrimary",
+  "actionPrimaryText",
+  "actionSecondary",
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isHexColor(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(value);
+}
+
+/** Validates the bounded theme tokens that a page or section may override. */
+export function isSectionThemeOverride(value: unknown): value is SectionThemeOverride {
+  if (!isRecord(value)) return false;
+  const allowedKeys = new Set(["color", "appearance", "typography", "space", "shape", "imageTreatment", "motion"]);
+  if (!Object.keys(value).every((key) => allowedKeys.has(key))) return false;
+
+  if (value.color !== undefined) {
+    if (!isRecord(value.color)) return false;
+    if (!Object.entries(value.color).every(([key, color]) =>
+      THEME_COLOR_KEYS.includes(key as keyof SiteThemeColor) && isHexColor(color),
+    )) return false;
+  }
+  if (value.appearance !== undefined && !["default", "inverted"].includes(value.appearance as string)) return false;
+  if (value.typography !== undefined && !["display", "editorial", "technical"].includes(value.typography as string)) return false;
+  if (value.space !== undefined && !["compact", "comfortable", "generous"].includes(value.space as string)) return false;
+  if (value.imageTreatment !== undefined && !["natural", "warm", "monochrome", "duotone"].includes(value.imageTreatment as string)) return false;
+  if (value.motion !== undefined && !["none", "subtle"].includes(value.motion as string)) return false;
+  if (value.shape !== undefined) {
+    if (!isRecord(value.shape)) return false;
+    if (!Object.keys(value.shape).every((key) => key === "radius" || key === "border")) return false;
+    if (value.shape.radius !== undefined && !["square", "soft", "pill"].includes(value.shape.radius as string)) return false;
+    if (value.shape.border !== undefined && !["none", "subtle", "strong"].includes(value.shape.border as string)) return false;
+  }
+  return true;
 }
 
 const THEME_FAMILIES: Record<ThemeFamilyId, SiteTheme> = {
@@ -223,6 +273,10 @@ const THEME_FAMILIES: Record<ThemeFamilyId, SiteTheme> = {
 
 export const DEFAULT_THEME_FAMILY: ThemeFamilyId = "modern-service";
 
+export function isThemeFamilyId(value: unknown): value is ThemeFamilyId {
+  return typeof value === "string" && value in THEME_FAMILIES;
+}
+
 export function createSiteTheme(family: ThemeFamilyId = DEFAULT_THEME_FAMILY): SiteTheme {
   const base = THEME_FAMILIES[family];
   return { ...base, color: { ...base.color }, shape: { ...base.shape } };
@@ -245,4 +299,45 @@ export function mergeThemes(
       motion: override.motion ?? acc.motion,
     };
   }, base);
+}
+
+/** Resolves a section's semantic appearance without exposing raw CSS to the model. */
+export function applyThemeAppearance(
+  theme: SiteTheme,
+  appearance: ThemeAppearance | undefined,
+): SiteTheme {
+  if (appearance !== "inverted") return theme;
+  return {
+    ...theme,
+    color: {
+      ...theme.color,
+      surfaceDefault: theme.color.surfaceStrong,
+      surfaceSubdued: theme.color.surfaceStrong,
+      contentPrimary: theme.color.contentInverse,
+      contentSecondary: theme.color.contentInverse,
+    },
+  };
+}
+
+/** Merges sparse overrides without resolving them against a theme family. */
+export function mergeThemeOverrides(
+  ...overrides: Array<SectionThemeOverride | undefined>
+): SectionThemeOverride | undefined {
+  return overrides.reduce<SectionThemeOverride | undefined>((acc, override) => {
+    if (!override) return acc;
+    const color = { ...acc?.color, ...override.color };
+    const shape = { ...acc?.shape, ...override.shape };
+    const next: SectionThemeOverride = {
+      appearance: override.appearance ?? acc?.appearance,
+      typography: override.typography ?? acc?.typography,
+      space: override.space ?? acc?.space,
+      imageTreatment: override.imageTreatment ?? acc?.imageTreatment,
+      motion: override.motion ?? acc?.motion,
+    };
+    if (Object.keys(color).length > 0) next.color = color;
+    if (Object.keys(shape).length > 0) next.shape = shape;
+    return Object.keys(next).some((key) => next[key as keyof SectionThemeOverride] !== undefined)
+      ? next
+      : undefined;
+  }, undefined);
 }

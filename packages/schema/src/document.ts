@@ -70,6 +70,9 @@ export interface SitePage {
 
 export interface SiteDocument {
   id: string;
+  /** The LLM-selected base family for the whole page. */
   theme: SiteTheme;
+  /** Explicit global visual adjustments, resolved after the brand palette. */
+  themeOverride?: SectionThemeOverride;
   pages: SitePage[];
 }

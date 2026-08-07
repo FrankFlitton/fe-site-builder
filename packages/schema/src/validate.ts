@@ -1,6 +1,7 @@
 import type { ContentImage, ContentListItem, ContentValue, SectionNode } from "./document";
 import { getVariantDefinition, type VariantFieldSpec } from "./registry";
 import { isLucideIconName } from "./icons";
+import { isSectionThemeOverride } from "./theme";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -70,7 +71,7 @@ export function isSectionNode(value: unknown): value is SectionNode {
   const allowedKeys = new Set(definition.fields.map((f) => f.key));
   if (!Object.keys(content).every((key) => allowedKeys.has(key))) return false;
 
-  if (value.theme !== undefined && !isRecord(value.theme)) return false;
+  if (value.theme !== undefined && !isSectionThemeOverride(value.theme)) return false;
 
   return true;
 }

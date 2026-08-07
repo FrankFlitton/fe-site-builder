@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createSiteTheme, mergeThemes } from "./theme";
+import {
+  createSiteTheme,
+  applyThemeAppearance,
+  isSectionThemeOverride,
+  mergeThemeOverrides,
+  mergeThemes,
+} from "./theme";
 
 describe("createSiteTheme", () => {
   it("defaults to the modern-service family", () => {
@@ -53,5 +59,38 @@ describe("mergeThemes", () => {
     expect(mergeThemes(base, undefined, { motion: "subtle" }, undefined).motion).toBe(
       "subtle",
     );
+  });
+});
+
+describe("theme overrides", () => {
+  it("accepts bounded semantic color and spacing tokens", () => {
+    expect(isSectionThemeOverride({
+      color: { contentPrimary: "#123", actionPrimary: "#B91C1C" },
+      appearance: "inverted",
+      space: "generous",
+    })).toBe(true);
+  });
+
+  it("rejects arbitrary CSS values and unknown token names", () => {
+    expect(isSectionThemeOverride({ color: { contentPrimary: "red" } })).toBe(false);
+    expect(isSectionThemeOverride({ padding: "48px" })).toBe(false);
+  });
+
+  it("merges later global overrides without resolving them against a family", () => {
+    expect(mergeThemeOverrides(
+      { color: { actionPrimary: "#B91C1C" }, space: "comfortable" },
+      { color: { actionPrimaryText: "#FFF" }, appearance: "inverted", space: "generous" },
+    )).toEqual({
+      color: { actionPrimary: "#B91C1C", actionPrimaryText: "#FFF" },
+      appearance: "inverted",
+      space: "generous",
+    });
+  });
+
+  it("resolves inverted appearance using a theme's strong and inverse tokens", () => {
+    const theme = createSiteTheme("modern-service");
+    const resolved = applyThemeAppearance(theme, "inverted");
+    expect(resolved.color.surfaceDefault).toBe(theme.color.surfaceStrong);
+    expect(resolved.color.contentPrimary).toBe(theme.color.contentInverse);
   });
 });
