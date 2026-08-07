@@ -15,6 +15,7 @@ import {
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
+import { GenerationActivity } from "@/components/assistant-ui/generation-activity";
 import {
   ToolGroupContent,
   ToolGroupRoot,
@@ -25,6 +26,11 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSelectionStore } from "@/store/selectionStore";
 import { useSessionsStore } from "@/store/sessions";
+import { useBrandStore } from "@/store/brandStore";
+import { useMarketingBriefStore, type CampaignBrief, type CampaignType } from "@/store/marketingBriefStore";
+import { useModelStore } from "@/store/modelStore";
+import { ONBOARDING_STEPS } from "@/chat/onboarding";
+import { cleanupOnboardingAnswer } from "@/llm/client";
 import { sectionLabel } from "@/editor/selection";
 import {
   ActionBarMorePrimitive,
@@ -45,24 +51,37 @@ import {
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  BellIcon,
+  BookOpenIcon,
+  CalendarDaysIcon,
+  CalendarIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
   MicIcon,
+  MegaphoneIcon,
   MoreHorizontalIcon,
+  BadgePercentIcon,
   PencilIcon,
+  RocketIcon,
   RefreshCwIcon,
   SquareIcon,
+  TicketIcon,
+  UsersIcon,
 } from "lucide-react";
 import {
   createContext,
   useContext,
   type ComponentType,
   type FC,
+  type FormEvent,
   type PropsWithChildren,
   useEffect,
+  useMemo,
+  useRef,
+  useState,
 } from "react";
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
@@ -95,6 +114,34 @@ const EMPTY_COMPONENTS: ThreadComponents = {};
 const ThreadComponentsContext =
   createContext<ThreadComponents>(EMPTY_COMPONENTS);
 
+const STARTERS: { type: CampaignType; icon: ComponentType<{ className?: string }> }[] = [
+  { type: "Promotion", icon: MegaphoneIcon },
+  { type: "Seasonal campaign", icon: CalendarDaysIcon },
+  { type: "Special offer", icon: BadgePercentIcon },
+  { type: "Event", icon: CalendarIcon },
+  { type: "Referral program", icon: UsersIcon },
+  { type: "Brand story", icon: BookOpenIcon },
+  { type: "Launch", icon: RocketIcon },
+  { type: "Announcement", icon: BellIcon },
+  { type: "Lead magnet", icon: TicketIcon },
+];
+
+function emptyBrief(type: CampaignType): CampaignBrief {
+  return { type, goal: "", item: "", audience: "", timing: "" };
+}
+
+function campaignInstruction(brief: CampaignBrief | null): string {
+  if (!brief) return "";
+  const article = /^[aeiou]/i.test(brief.type) ? "an" : "a";
+  const details = [
+    brief.goal && `The goal is to ${brief.goal}.`,
+    brief.item && `Feature ${brief.item}.`,
+    brief.audience && `Speak to ${brief.audience}.`,
+    brief.timing && `Timing or deadline: ${brief.timing}.`,
+  ].filter(Boolean);
+  return `Create ${article} ${brief.type.toLowerCase()} landing page for our business.${details.length ? ` ${details.join(" ")}` : ""} Use the shared business profile for the copy and visual direction.`;
+}
+
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
 const isNewChatView = (s: AssistantState) =>
@@ -113,6 +160,7 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS }) => {
 
 const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
+  const onboardingComplete = useBrandStore((state) => state.onboarding.status === "complete");
 
   return (
     <ThreadPrimitive.Root
@@ -159,9 +207,11 @@ const ThreadRoot: FC<{ isEmpty: boolean }> = ({ isEmpty }) => {
             <ThreadScrollToBottom />
             <ThreadFollowupSuggestions />
             <Composer />
-            <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
-              <ThreadSuggestions />
-            </AuiIf>
+            {onboardingComplete && (
+              <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
+                <ThreadSuggestions />
+              </AuiIf>
+            )}
           </ThreadPrimitive.ViewportFooter>
         </div>
       </ThreadPrimitive.Viewport>
@@ -195,11 +245,144 @@ const ThreadScrollToBottom: FC = () => {
 };
 
 const ThreadWelcome: FC = () => {
+  const onboarding = useBrandStore((state) => state.onboarding);
+  const step = ONBOARDING_STEPS[onboarding.currentStep];
+
+  if (onboarding.status !== "complete" && step) {
+    return <OnboardingForm />;
+  }
+
+  return <MarketingStarters />;
+};
+
+type BrowserRecognition = {
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+
+const OnboardingForm: FC = () => {
+  const profile = useBrandStore((state) => state.profile);
+  const onboarding = useBrandStore((state) => state.onboarding);
+  const saveOnboardingField = useBrandStore((state) => state.saveOnboardingField);
+  const advanceOnboarding = useBrandStore((state) => state.advanceOnboarding);
+  const skipOnboardingStep = useBrandStore((state) => state.skipOnboardingStep);
+  const finishOnboarding = useBrandStore((state) => state.finishOnboarding);
+  const modelId = useModelStore((state) => state.selectedModelId);
+  const step = ONBOARDING_STEPS[onboarding.currentStep]!;
+  const hasSuggestion = onboarding.suggestions?.[step.field] !== undefined && profile[step.field] === undefined;
+  const [answer, setAnswer] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string>();
+  const recognition = useRef<BrowserRecognition | null>(null);
+
+  useEffect(() => {
+    const suggestion = onboarding.suggestions?.[step.field] ?? profile[step.field];
+    setAnswer(Array.isArray(suggestion) ? suggestion.join(", ") : suggestion ?? "");
+    setVoiceNotice(undefined);
+  }, [step.field, onboarding.suggestions, profile]);
+
+  useEffect(() => () => recognition.current?.stop(), []);
+
+  const startDictation = () => {
+    const supported = window as unknown as {
+      SpeechRecognition?: new () => BrowserRecognition;
+      webkitSpeechRecognition?: new () => BrowserRecognition;
+    };
+    const Recognition = supported.SpeechRecognition ?? supported.webkitSpeechRecognition;
+    if (!Recognition) {
+      setVoiceNotice("Voice input is not supported by this browser.");
+      return;
+    }
+    const next = new Recognition();
+    recognition.current = next;
+    next.continuous = false;
+    next.interimResults = false;
+    next.onresult = (event) => {
+      const transcript = Array.from(event.results).map((result) => result[0]?.transcript ?? "").join(" ").trim();
+      if (transcript) setAnswer((current) => [current, transcript].filter(Boolean).join(" "));
+    };
+    next.onend = () => setIsDictating(false);
+    setIsDictating(true);
+    next.start();
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!answer.trim() || isSaving) return;
+    setIsSaving(true);
+    try {
+      const result = await cleanupOnboardingAnswer(modelId, step.field, answer, profile);
+      saveOnboardingField(step.field, result.value, undefined, result.suggestions);
+    } catch {
+      saveOnboardingField(
+        step.field,
+        step.field === "industryVerticals" || step.field === "styleSignals" ? [answer] : answer,
+        "We saved your original answer because it could not be cleaned right now.",
+      );
+    } finally {
+      advanceOnboarding(ONBOARDING_STEPS.length);
+      setIsSaving(false);
+    }
+  };
+
   return (
-    <div className="aui-thread-welcome-root mb-6 flex flex-col items-center px-4 text-center">
-      <h1 className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold duration-200">
-        How can I help you today?
-      </h1>
+    <form onSubmit={submit} className="aui-thread-welcome-root mb-6 flex w-full flex-col gap-4 px-4">
+      <div className="flex flex-col gap-1 text-center">
+        <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Optional setup · {onboarding.currentStep + 1} of {ONBOARDING_STEPS.length}</p>
+        <h1 className="text-2xl font-semibold">Let’s make this feel like your business.</h1>
+        <p className="text-sm text-muted-foreground">{step.question}</p>
+      </div>
+      <label className="rounded-xl border border-border bg-muted/30 p-3 text-sm">
+        <span className="font-medium">{step.label}</span>
+        <textarea value={answer} onChange={(event) => setAnswer(event.target.value)} disabled={isSaving} rows={3} placeholder={step.placeholder} className="mt-2 w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-foreground outline-none focus:border-ring" />
+      </label>
+      {hasSuggestion && <p className="rounded-md bg-muted px-3 py-2 text-center text-sm text-muted-foreground">We prefilled a suggestion from your earlier answers. Edit it or save it as-is.</p>}
+      {onboarding.lastSavedField && <p role="status" className="rounded-md bg-primary/10 px-3 py-2 text-center text-sm text-primary">Saved {ONBOARDING_STEPS.find((item) => item.field === onboarding.lastSavedField)?.label ?? "your answer"}. Review the next suggestion or edit it first.</p>}
+      {onboarding.cleanupNotice && <p role="status" className="rounded-md bg-muted px-3 py-2 text-center text-sm text-muted-foreground">{onboarding.cleanupNotice}</p>}
+      {voiceNotice && <p role="status" className="text-center text-xs text-muted-foreground">{voiceNotice}</p>}
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={isSaving} onClick={isDictating ? () => recognition.current?.stop() : startDictation}>
+          <MicIcon className="size-3.5" /> {isDictating ? "Stop voice input" : "Use voice input"}
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={isSaving} onClick={() => skipOnboardingStep(ONBOARDING_STEPS.length)}>Skip</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={isSaving} onClick={finishOnboarding}>Finish setup</Button>
+        <Button type="submit" size="sm" disabled={isSaving || !answer.trim()}>{isSaving ? "Saving…" : "Save and continue"}</Button>
+      </div>
+    </form>
+  );
+};
+
+const MarketingStarters: FC = () => {
+  const setBrief = useMarketingBriefStore((state) => state.setBrief);
+  const onboarding = useBrandStore((state) => state.onboarding);
+  return (
+    <div className="aui-thread-welcome-root mb-6 flex flex-col items-center gap-4 px-4 text-center">
+      <div>
+        <h1 className="aui-thread-welcome-message-inner text-2xl font-semibold">What are you promoting?</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Start with a campaign brief, or describe any landing page below.</p>
+      </div>
+      {onboarding.lastSavedField && (
+        <p role="status" className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">Setup saved. You can edit these details anytime in Brand identity.</p>
+      )}
+      <div className="grid w-full grid-cols-3 gap-2">
+        {STARTERS.map(({ type, icon: Icon }) => (
+          <button
+            key={type}
+            type="button"
+            onClick={() => setBrief(emptyBrief(type))}
+            className="flex min-h-22 flex-col items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-2 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            aria-label={`Start a ${type} campaign brief`}
+          >
+            <Icon className="size-4 text-primary" />
+            <span>{type}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 };
@@ -236,9 +419,13 @@ const Composer: FC = () => {
     state.activeSessionId ? state.sessions[state.activeSessionId] : undefined,
   );
   const target = activeSession?.site.pages[0]?.sections.find((section) => section.id === targetId);
+  const brief = useMarketingBriefStore((state) => state.brief);
+  const setBrief = useMarketingBriefStore((state) => state.setBrief);
 
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+      <CampaignBriefEditor brief={brief} setBrief={setBrief} />
+      <CampaignBriefInputSync brief={brief} />
       <ComposerSelectionFocus targetLabel={target ? sectionLabel(target) : undefined} />
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
@@ -253,16 +440,74 @@ const Composer: FC = () => {
           <ComposerAttachments />
           <ComposerPrimitive.Input
             placeholder="Send a message..."
-            className="aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base outline-none"
+            className={cn(
+              "aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base outline-none",
+              brief && "sr-only",
+            )}
             rows={1}
-            autoFocus
+            autoFocus={!brief}
             enterKeyHint="send"
             aria-label="Message input"
           />
-          <ComposerAction />
+          <ComposerAction briefActive={Boolean(brief)} />
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
+  );
+};
+
+const CampaignBriefInputSync: FC<{ brief: CampaignBrief | null }> = ({ brief }) => {
+  const { setText } = unstable_useComposerInput();
+  const instruction = useMemo(() => campaignInstruction(brief), [brief]);
+  const previousBrief = useRef(brief);
+
+  useEffect(() => {
+    if (brief) setText(instruction);
+    else if (previousBrief.current) setText("");
+    previousBrief.current = brief;
+  }, [brief, instruction, setText]);
+  return null;
+};
+
+const CampaignBriefEditor: FC<{
+  brief: CampaignBrief | null;
+  setBrief: (brief: CampaignBrief | null) => void;
+}> = ({ brief, setBrief }) => {
+  if (!brief) return null;
+  const update = <K extends keyof CampaignBrief>(key: K, value: CampaignBrief[K]) => {
+    setBrief({ ...brief, [key]: value });
+  };
+  return (
+    <fieldset className="mb-2 grid grid-cols-2 gap-2 rounded-xl border border-border bg-background/70 p-2 text-left">
+      <legend className="sr-only">Campaign brief</legend>
+      <label className="col-span-2 text-xs font-medium text-muted-foreground">Campaign brief</label>
+      <label className="text-xs text-muted-foreground">
+        Campaign type
+        <select aria-label="Campaign type" value={brief.type} onChange={(e) => e.target.value ? update("type", e.target.value as CampaignType) : setBrief(null)} className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground">
+          <option value="">Clear campaign</option>
+          {STARTERS.map(({ type }) => <option key={type} value={type}>{type}</option>)}
+        </select>
+      </label>
+      <label className="text-xs text-muted-foreground">
+        Goal
+        <input aria-label="Campaign goal" value={brief.goal} onChange={(e) => update("goal", e.target.value)} className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground" placeholder="e.g. drive bookings" />
+      </label>
+      <label className="text-xs text-muted-foreground">
+        Offer, event, or item
+        <input aria-label="Campaign item" value={brief.item} onChange={(e) => update("item", e.target.value)} className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground" placeholder="Optional" />
+      </label>
+      <label className="text-xs text-muted-foreground">
+        Audience
+        <input aria-label="Campaign audience" value={brief.audience} onChange={(e) => update("audience", e.target.value)} className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground" placeholder="Optional" />
+      </label>
+      <label className="text-xs text-muted-foreground">
+        Timing or deadline
+        <input aria-label="Campaign timing" value={brief.timing} onChange={(e) => update("timing", e.target.value)} className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground" placeholder="Optional" />
+      </label>
+      <div className="flex items-end justify-end">
+        <Button type="button" variant="ghost" size="sm" onClick={() => setBrief(null)}>Clear brief</Button>
+      </div>
+    </fieldset>
   );
 };
 
@@ -281,12 +526,12 @@ const ComposerSelectionFocus: FC<{ targetLabel?: string }> = ({ targetLabel }) =
   return null;
 };
 
-const ComposerAction: FC = () => {
+const ComposerAction: FC<{ briefActive?: boolean }> = ({ briefActive = false }) => {
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
-      <ComposerAddAttachment />
+      {!briefActive && <ComposerAddAttachment />}
       <div className="flex items-center gap-1.5">
-        <AuiIf condition={(s) => s.thread.capabilities.dictation}>
+        {!briefActive && <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>
             <ComposerPrimitive.Dictate asChild>
               <TooltipIconButton
@@ -317,7 +562,7 @@ const ComposerAction: FC = () => {
               </TooltipIconButton>
             </ComposerPrimitive.StopDictation>
           </AuiIf>
-        </AuiIf>
+        </AuiIf>}
         <AuiIf condition={(s) => !s.thread.isRunning}>
           <ComposerPrimitive.Send asChild>
             <TooltipIconButton
@@ -367,6 +612,12 @@ const AssistantMessage: FC = () => {
     ToolGroup,
     ReasoningGroup,
   } = useContext(ThreadComponentsContext);
+  const messageId = useAuiState((state) => state.message.id);
+  const generationEvents = useSessionsStore(
+    (state) => state.activeSessionId
+      ? state.sessions[state.activeSessionId]?.messages.find((message) => message.id === messageId)?.generationEvents
+      : undefined,
+  );
 
   const ACTION_BAR_PT = "pt-1.5";
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
@@ -382,6 +633,7 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word"
       >
+        <GenerationActivity events={generationEvents} />
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType({
             reasoning: ["group-chainOfThought", "group-reasoning"],
@@ -477,7 +729,7 @@ const AssistantActionBar: FC = () => {
         </TooltipIconButton>
       </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Reload asChild>
-        <TooltipIconButton tooltip="Refresh">
+        <TooltipIconButton tooltip="Retry">
           <RefreshCwIcon />
         </TooltipIconButton>
       </ActionBarPrimitive.Reload>
@@ -538,7 +790,9 @@ const UserActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
+      // A user turn is normally followed by an assistant turn, so "not-last"
+      // would unmount its only action and make editing impossible.
+      autohide="never"
       className="aui-user-action-bar-root flex flex-col items-end"
     >
       <ActionBarPrimitive.Edit asChild>

@@ -1,13 +1,44 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { useSessionsStore } from "@/store/sessions";
+import { useBrandStore } from "@/store/brandStore";
+import { useMarketingBriefStore } from "@/store/marketingBriefStore";
+import type { SectionNode } from "@fe-site-builder/schema";
 
 beforeEach(() => {
   localStorage.clear();
   useSessionsStore.setState({ sessions: {}, activeSessionId: null });
+  useBrandStore.setState({ profile: {}, onboarding: { status: "not_started", currentStep: 0 } });
+  useMarketingBriefStore.setState({ brief: null });
 });
+
+afterEach(() => vi.unstubAllGlobals());
+
+function chatResponse(content: string) {
+  const encoder = new TextEncoder();
+  return {
+    ok: true,
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`${JSON.stringify({ message: { content } })}\n`));
+        controller.close();
+      },
+    }),
+    text: async () => "",
+  };
+}
+
+function generatedPage(node: SectionNode, message: string) {
+  return JSON.stringify([
+    {
+      type: "section",
+      node,
+    },
+    { type: "message", text: message },
+  ]);
+}
 
 describe("App", () => {
   it("auto-creates a session on first load and shows it in the sidebar", () => {
@@ -24,5 +55,130 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "+ New site" }));
 
     expect(screen.getAllByRole("button", { name: "Untitled site" })).toHaveLength(2);
+  });
+
+  it("keeps the composer available while optional onboarding is shown", () => {
+    render(<App />);
+
+    expect(screen.getByText("Let’s make this feel like your business.")).toBeInTheDocument();
+    expect(screen.getByText("What is your business called?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finish setup" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save and continue" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message input" })).toBeInTheDocument();
+  });
+
+  it("shows nine starters after setup and only seeds an editable unsent brief", async () => {
+    useBrandStore.setState({
+      onboarding: { status: "complete", currentStep: 9 },
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByText("What are you promoting?")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Start a .* campaign brief/ })).toHaveLength(9);
+    await user.click(screen.getByRole("button", { name: "Start a Launch campaign brief" }));
+
+    expect(screen.getByRole("combobox", { name: "Campaign type" })).toHaveValue("Launch");
+    const messageInput = screen.getByRole("textbox", { name: "Message input" });
+    expect(messageInput).toHaveClass("sr-only");
+    expect(messageInput).toHaveValue(
+      "Create a launch landing page for our business. Use the shared business profile for the copy and visual direction.",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Campaign type" }), "Announcement");
+    expect(screen.getByRole("textbox", { name: "Message input" })).toHaveValue(
+      "Create an announcement landing page for our business. Use the shared business profile for the copy and visual direction.",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Campaign type" }), "");
+    expect(screen.queryByRole("combobox", { name: "Campaign type" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message input" })).toHaveValue("");
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+  });
+
+  it("dismisses a campaign brief as soon as its generated instruction is sent", async () => {
+    useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
+    const encoder = new TextEncoder();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`${JSON.stringify({ message: { content: '[{"type":"message","text":"Built it."}]' } })}\n`));
+          controller.close();
+        },
+      }),
+      text: async () => "",
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Start a Launch campaign brief" }));
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("combobox", { name: "Campaign type" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("retries an assistant response and replaces its generated page instead of compounding it", async () => {
+    useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(chatResponse(generatedPage(
+        { id: "first-footer", kind: "footer", variant: "simple", content: { companyName: "First footer" } },
+        "First draft.",
+      )))
+      .mockResolvedValueOnce(chatResponse(generatedPage(
+        { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Retried hero" } },
+        "Retried draft.",
+      )));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("textbox", { name: "Message input" }), "Build a hero");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("First draft.");
+    expect(screen.getByText("Added footer section")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Response ready" })).toHaveAttribute("data-state", "success");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await screen.findByText("Retried draft.");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("First draft.")).not.toBeInTheDocument();
+    const root = screen.getByTestId("shadow-preview-host").shadowRoot!;
+    expect(root.textContent).toContain("Retried hero");
+    expect(root.textContent).not.toContain("First footer");
+  });
+
+  it("edits a user request and regenerates from the page state before that request", async () => {
+    useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(chatResponse(generatedPage(
+        { id: "original-footer", kind: "footer", variant: "simple", content: { companyName: "Original footer" } },
+        "Original draft.",
+      )))
+      .mockResolvedValueOnce(chatResponse(generatedPage(
+        { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Edited hero" } },
+        "Edited draft.",
+      )));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByRole("textbox", { name: "Message input" }), "Build the original hero");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Original draft.");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    const editInput = document.querySelector<HTMLTextAreaElement>(".aui-edit-composer-input")!;
+    await user.clear(editInput);
+    await user.type(editInput, "Build the edited hero");
+    await user.click(screen.getByRole("button", { name: "Update" }));
+
+    await screen.findByText("Edited draft.");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Original draft.")).not.toBeInTheDocument();
+    expect(screen.getByText("Build the edited hero")).toBeInTheDocument();
+    const root = screen.getByTestId("shadow-preview-host").shadowRoot!;
+    expect(root.textContent).toContain("Edited hero");
+    expect(root.textContent).not.toContain("Original footer");
   });
 });

@@ -7,6 +7,7 @@ import {
 } from "@fe-site-builder/schema";
 import { useBrandStore } from "@/store/brandStore";
 import { Button } from "@/components/ui/button";
+import { resizeImageToDataUrl } from "@/lib/image";
 
 const NEUTRAL_HINT_OPTIONS: BrandNeutralHint[] = ["warm", "cool", "neutral"];
 
@@ -22,44 +23,13 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const inputClass =
   "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground";
 
-// Logos are stored as base64 in localStorage (no asset storage in this
-// FE-only demo), so an unconstrained phone photo could burn through most
-// of localStorage's quota. Downscale to a bounded dimension on upload —
-// PNG to keep transparency, since logos commonly need it.
 const MAX_LOGO_DIMENSION = 512;
-
-function resizeImageToDataUrl(file: File, maxDimension: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Could not read that image file."));
-      img.onload = () => {
-        const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
-        const width = Math.round(img.width * scale);
-        const height = Math.round(img.height * scale);
-
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          reject(new Error("Canvas isn't supported in this browser."));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/png"));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export function BrandSettings() {
   const profile = useBrandStore((state) => state.profile);
   const setField = useBrandStore((state) => state.setField);
+  const onboarding = useBrandStore((state) => state.onboarding);
+  const restartOnboarding = useBrandStore((state) => state.restartOnboarding);
 
   const primaryColor = profile.palette?.primary ?? "#2563eb";
   const preview = deriveBrandColors({ primary: primaryColor, accent: profile.palette?.accent });
@@ -88,6 +58,11 @@ export function BrandSettings() {
         already set here.
       </p>
 
+      <div className="flex items-center justify-between rounded-md border border-border p-3 text-sm">
+        <span>Guided setup: <strong className="font-medium">{onboarding.status.replace("_", " ")}</strong></span>
+        <Button size="sm" variant="outline" type="button" onClick={restartOnboarding}>Restart setup</Button>
+      </div>
+
       <div className="grid grid-cols-2 gap-4">
         <Field label="Business name">
           <input
@@ -103,6 +78,22 @@ export function BrandSettings() {
             value={profile.industry ?? ""}
             onChange={(e) => setField("industry", e.target.value || undefined)}
             placeholder="Coffee shop"
+          />
+        </Field>
+        <Field label="Industry verticals">
+          <input
+            className={inputClass}
+            value={profile.industryVerticals?.join(", ") ?? ""}
+            onChange={(e) => setField("industryVerticals", e.target.value ? e.target.value.split(",").map((value) => value.trim()).filter(Boolean) : undefined)}
+            placeholder="Coffee, hospitality"
+          />
+        </Field>
+        <Field label="Offerings / services">
+          <input
+            className={inputClass}
+            value={profile.offerings ?? ""}
+            onChange={(e) => setField("offerings", e.target.value || undefined)}
+            placeholder="Coffee, pastries, subscriptions"
           />
         </Field>
         <Field label="Audience">
@@ -121,6 +112,14 @@ export function BrandSettings() {
             placeholder="Book a table"
           />
         </Field>
+        <Field label="Differentiator">
+          <input
+            className={inputClass}
+            value={profile.differentiator ?? ""}
+            onChange={(e) => setField("differentiator", e.target.value || undefined)}
+            placeholder="What makes you distinct"
+          />
+        </Field>
         <Field label="Voice">
           <input
             className={inputClass}
@@ -134,6 +133,14 @@ export function BrandSettings() {
               <option key={voice} value={voice} />
             ))}
           </datalist>
+        </Field>
+        <Field label="Color preference">
+          <input
+            className={inputClass}
+            value={profile.colorPreference ?? ""}
+            onChange={(e) => setField("colorPreference", e.target.value || undefined)}
+            placeholder="Forest green and warm cream"
+          />
         </Field>
         <Field label="Neutral tone">
           <select
@@ -164,6 +171,15 @@ export function BrandSettings() {
           value={profile.positioning ?? ""}
           onChange={(e) => setField("positioning", e.target.value || undefined)}
           placeholder="Quietly premium, third-wave coffee for people who care where it came from."
+        />
+      </Field>
+
+      <Field label="Visual style signals">
+        <input
+          className={inputClass}
+          value={profile.styleSignals?.join(", ") ?? ""}
+          onChange={(e) => setField("styleSignals", e.target.value ? e.target.value.split(",").map((value) => value.trim()).filter(Boolean) : undefined)}
+          placeholder="Editorial, tactile, sunlit"
         />
       </Field>
 

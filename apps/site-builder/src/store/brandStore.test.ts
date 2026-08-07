@@ -3,7 +3,10 @@ import { useBrandStore } from "./brandStore";
 
 beforeEach(() => {
   localStorage.clear();
-  useBrandStore.setState({ profile: {} });
+  useBrandStore.setState({
+    profile: {},
+    onboarding: { status: "not_started", currentStep: 0 },
+  });
 });
 
 describe("useBrandStore", () => {
@@ -35,5 +38,49 @@ describe("useBrandStore", () => {
     const raw = localStorage.getItem("fe-site-builder.brand");
     expect(raw).not.toBeNull();
     expect(JSON.parse(raw!).state.profile.name).toBe("Fresh Roast");
+  });
+
+  it("immediately saves a normalized onboarding answer and advances independently of sessions", () => {
+    useBrandStore.getState().saveOnboardingField("industryVerticals", ["coffee", "hospitality"]);
+    useBrandStore.getState().advanceOnboarding(9);
+
+    expect(useBrandStore.getState().profile.industryVerticals).toEqual(["coffee", "hospitality"]);
+    expect(useBrandStore.getState().onboarding).toMatchObject({
+      status: "in_progress",
+      currentStep: 1,
+      lastSavedField: "industryVerticals",
+    });
+    expect(JSON.parse(localStorage.getItem("fe-site-builder.brand")!).state.profile.industryVerticals).toEqual(["coffee", "hospitality"]);
+  });
+
+  it("keeps raw input with a non-blocking cleanup notice when cleanup fails", () => {
+    useBrandStore.getState().saveOnboardingField(
+      "voice",
+      "warm but not too polished",
+      "We saved your original answer because it could not be cleaned right now.",
+    );
+
+    expect(useBrandStore.getState().profile.voice).toBe("warm but not too polished");
+    expect(useBrandStore.getState().onboarding.cleanupNotice).toMatch(/original answer/);
+  });
+
+  it("supports skip and finish controls", () => {
+    useBrandStore.getState().skipOnboardingStep(9);
+    expect(useBrandStore.getState().onboarding).toMatchObject({ status: "in_progress", currentStep: 1 });
+    useBrandStore.getState().finishOnboarding();
+    expect(useBrandStore.getState().onboarding.status).toBe("complete");
+  });
+
+  it("migrates the v1 profile while retaining the storage key", async () => {
+    useBrandStore.setState({ profile: {}, onboarding: { status: "complete", currentStep: 9 } });
+    localStorage.setItem("fe-site-builder.brand", JSON.stringify({
+      state: { profile: { name: "Fresh Roast" } },
+      version: 1,
+    }));
+
+    await useBrandStore.persist.rehydrate();
+
+    expect(useBrandStore.getState().profile.name).toBe("Fresh Roast");
+    expect(useBrandStore.getState().onboarding).toMatchObject({ status: "not_started", currentStep: 0 });
   });
 });
