@@ -119,10 +119,10 @@ The design research in [`initial research/design twitter fonts research.txt`](in
 ### Font catalog and persisted selection
 
 ```ts
-type FontSource = "google" | "bundled";
+type FontSource = "google" | "bundled" | "hosted";
 
 type FontFamily = {
-  id: string;                 // e.g. "google:DM_Sans" or "bundled:satoshi"
+  id: string;                 // e.g. "google:DM_Sans", "bundled:geist", or "hosted:satoshi"
   family: string;
   source: FontSource;
   category: "serif" | "sans-serif" | "display" | "monospace" | "handwriting";
@@ -160,7 +160,7 @@ Suggested initial pairings:
 | `precise-product` | Geist | Geist | SaaS, tools, technical consultants; use Geist Mono only for small metadata accents. |
 | `expressive-serif` | Approved free serif | Satoshi or Geist | Editorial story-led brands; body remains a highly legible sans. |
 
-Fontshare-style fonts are **not** part of Google Fonts. In production, self-host their approved WOFF2 files after confirming the specific family’s license, version, and commercial-use terms. For the prototype, an approved Fontshare CDN is acceptable, but keep its URLs in the vetted catalog rather than LLM output. The exact `FontFamily` record makes either delivery strategy interchangeable.
+Fontshare-style fonts are **not** part of Google Fonts. Fontshare's ITF Free Font License permits use but prohibits distributing/copying the files and web-font serving without written consent. Therefore Satoshi, Cabinet Grotesk, and Clash Display are modeled as `hosted` Fontshare API/CDN resources—not files bundled into this repository—unless the project obtains explicit written permission. Geist is licensed under the SIL Open Font License and may be bundled with its license notice. Keep all hosted URLs and license records in the vetted catalog rather than model output. [Fontshare ITF Free Font License](https://www.fontshare.com/licenses/itf-ffl), [Geist license](https://github.com/vercel/geist-font)
 
 ### Google Fonts picker
 
