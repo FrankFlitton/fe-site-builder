@@ -1,0 +1,20 @@
+Cool modern/slick combinations for a website generator
+These lean geometric, high-contrast hierarchy, and “premium tech/minimal” without looking generic:
+
+Clash Display (or Cabinet Grotesk) + Satoshi
+Bold, distinctive headlines + clean, readable body. Very modern and editorial-slick.
+Satoshi (headings) + Satoshi or General Sans (body)
+Single-family systems feel cohesive and polished. Use weight/contrast for hierarchy.
+Geist Sans (UI/body) + Geist Mono (code/accents) or Clash Display (heroes)
+Perfect for generator/tool/SaaS vibes—technical, precise, and current.
+Cabinet Grotesk (display) + Switzer or General Sans (text)
+Expressive yet functional; good for portfolios or brand-forward sites.
+Satoshi or Geist + a free serif (for more personality)
+Pair a strong sans with something like a clean free serif for contrast on long-form or landing pages. Recent design Twitter posts have highlighted less-common free serifs for this exact reason.
+
+Practical tips for your website generator
+
+Prefer variable fonts where available (most of the Fontshare ones + Geist) for flexible weights without multiple files.
+Self-host the WOFF2 files or use Fontshare’s CDN for best performance/control.
+Check the exact license on Fontshare (ITF Free Font License is generous for personal + commercial use).
+Avoid pure Google defaults if you want the site to feel fresher—Satoshi, Cabinet, Clash, and Geist currently read as more “designed” on Twitter.
