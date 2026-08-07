@@ -1,6 +1,7 @@
 /** Suggestions only, not an enforced enum — the model writes free-text voice descriptions. */
 export const BRAND_VOICE_SUGGESTIONS = ["warm", "confident", "playful", "refined", "direct"] as const;
 export type BrandNeutralHint = "warm" | "cool" | "neutral";
+export type OnboardingStatus = "not_started" | "in_progress" | "complete";
 
 export interface BrandPalette {
   primary: string;
@@ -18,11 +19,16 @@ export interface BrandPalette {
 export interface BrandProfile {
   name?: string;
   industry?: string;
+  /** Specific markets or categories, e.g. ["coffee", "hospitality"]. */
+  industryVerticals?: string[];
+  offerings?: string;
   audience?: string;
   positioning?: string;
+  differentiator?: string;
   /** Free text, e.g. "warm, confident, a little playful" — not a fixed enum. */
   voice?: string;
   desiredAction?: string;
+  colorPreference?: string;
   /** Base64 data URL — fine for this frontend-only demo, no asset storage. */
   logo?: string;
   palette?: BrandPalette;
@@ -34,8 +40,13 @@ export interface BrandProfile {
 export interface BrandCapsule {
   brand?: string;
   business?: string;
+  verticals?: string[];
+  offerings?: string;
+  audience?: string;
+  differentiator?: string;
   voice?: string;
   goal?: string;
+  color_preference?: string;
   visual_direction?: string[];
   palette?: { primary: string; accent?: string; neutral?: BrandNeutralHint };
   hasLogo: boolean;
@@ -49,8 +60,13 @@ export function toBrandCapsule(profile: BrandProfile): BrandCapsule {
   return {
     brand: profile.name,
     business: profile.industry,
+    verticals: profile.industryVerticals,
+    offerings: profile.offerings,
+    audience: profile.audience,
+    differentiator: profile.differentiator ?? profile.positioning,
     voice: voiceParts.length > 0 ? voiceParts.join(", ") : undefined,
     goal: profile.desiredAction,
+    color_preference: profile.colorPreference,
     visual_direction: profile.styleSignals,
     palette: profile.palette
       ? {
@@ -67,10 +83,15 @@ export function toBrandCapsule(profile: BrandProfile): BrandCapsule {
 /** True if a capsule has enough content to be worth sending to the model at all. */
 export function isBrandCapsuleMeaningful(capsule: BrandCapsule): boolean {
   return Boolean(
-    capsule.brand ||
+      capsule.brand ||
       capsule.business ||
+      (capsule.verticals && capsule.verticals.length > 0) ||
+      capsule.offerings ||
+      capsule.audience ||
+      capsule.differentiator ||
       capsule.voice ||
       capsule.goal ||
+      capsule.color_preference ||
       (capsule.visual_direction && capsule.visual_direction.length > 0) ||
       capsule.palette ||
       capsule.hasLogo,
