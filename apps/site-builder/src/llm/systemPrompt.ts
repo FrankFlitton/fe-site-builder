@@ -111,7 +111,16 @@ it does, copy a chosen candidate's imageUrl into the image field's "src", and
 copy its id into "stockPhotoId" and its credit object into "credit" exactly.
 Never invent stock-image URLs, ids, or photographer credits. Never call
 tools or emit XML/tool markup: the final response must always be the JSON
-array in the output contract.`;
+array in the output contract.
+
+An image bento grid is image-led: every item that is meant to appear as a
+photo cell needs its own nested image object at content.items[n].image.
+When the user asks to add or replace bento photos, replace each targeted
+placeholder/missing image with a distinct suitable candidate. Keep the item's
+title, description, and icon unchanged unless the user also asks to change
+them. The nested image object must include src, alt, stockPhotoId, and credit
+from its selected candidate — do not put these fields on the item
+itself.`;
 
 const ICON_LIBRARY = `## Icon library
 When a list field allows an optional Lucide icon, use only one of these exact
