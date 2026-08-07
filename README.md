@@ -3,11 +3,10 @@
 ## Agentic HTML preview (development)
 
 The structured builder remains available by default. The `Agentic HTML` mode
-renders only promoted static project revisions from the API. Start the two
-processes in separate terminals:
+renders only promoted static project revisions from the API. Start both local
+services from the repository root:
 
 ```bash
-npm run dev -w apps/api
 npm run dev
 ```
 

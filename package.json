@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev -w apps/site-builder",
+    "dev": "node scripts/dev.mjs",
     "build": "npm run build --workspaces --if-present",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -16,5 +16,8 @@
   },
   "devDependencies": {
     "vitest": "^4.1.10"
+  },
+  "engines": {
+     "node": ">=v24.15.0"
   }
 }
