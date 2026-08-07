@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MousePointer2 } from "lucide-react";
-import { type SectionNode } from "@fe-site-builder/schema";
+import { Maximize2, MousePointer2 } from "lucide-react";
+import { type ContentImage, type SectionNode } from "@fe-site-builder/schema";
 import { useSessionsStore, type Session } from "@/store/sessions";
 import { useSelectionStore } from "@/store/selectionStore";
 import { RuntimeProvider } from "@/chat/RuntimeProvider";
 import { Thread } from "@/components/assistant-ui/thread";
 import { SiteRenderer } from "@/preview/SiteRenderer";
-import { ThemeSelector } from "@/components/ThemeSelector";
 import { Button } from "@/components/ui/button";
 import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
 import { bestIntersectingSection } from "@/editor/selection";
@@ -28,9 +27,11 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
   const select = useSelectionStore((state) => state.select);
   const requestAssistantEdit = useSelectionStore((state) => state.requestAssistantEdit);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const previewFullscreenRef = useRef<HTMLDivElement | null>(null);
   const shadowHostRef = useRef<HTMLDivElement | null>(null);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const [selectedRect, setSelectedRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
 
   const sections = activeSession.site.pages[0]?.sections ?? [];
   const selectedSection = sections.find((section) => section.id === selectedSectionId);
@@ -54,6 +55,32 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
     window.addEventListener("resize", refreshSelectedRect);
     return () => window.removeEventListener("resize", refreshSelectedRect);
   }, [refreshSelectedRect, activeSession.site]);
+
+  useEffect(() => {
+    const syncFullscreenState = () => {
+      setIsPreviewFullscreen(document.fullscreenElement === previewFullscreenRef.current);
+    };
+    document.addEventListener("fullscreenchange", syncFullscreenState);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreenState);
+  }, []);
+
+  useEffect(() => {
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && document.fullscreenElement === previewFullscreenRef.current) {
+        void document.exitFullscreen();
+      }
+    };
+    window.addEventListener("keydown", dismissOnEscape);
+    return () => window.removeEventListener("keydown", dismissOnEscape);
+  }, []);
+
+  const togglePreviewFullscreen = async () => {
+    if (document.fullscreenElement === previewFullscreenRef.current) {
+      await document.exitFullscreen();
+      return;
+    }
+    await previewFullscreenRef.current?.requestFullscreen();
+  };
 
   const selectFromPoint = useCallback((x: number, y: number) => {
     const root = shadowHostRef.current?.shadowRoot;
@@ -94,7 +121,9 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
     }));
   };
 
-  const updateSectionText = (sectionId: string, path: string, value: string) => {
+  // Shared dot-path setter for both text and image content edits — `path`
+  // can index into arrays ("items.0.image") as well as plain object keys.
+  const setContentAtPath = (sectionId: string, path: string, value: unknown) => {
     const keys = path.split(".");
     updateSection(sectionId, (section) => {
       const content = structuredClone(section.content) as Record<string, unknown>;
@@ -111,6 +140,12 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
       return { ...section, content: content as SectionNode["content"] };
     });
   };
+
+  const updateSectionText = (sectionId: string, path: string, value: string) =>
+    setContentAtPath(sectionId, path, value);
+
+  const updateSectionImage = (sectionId: string, path: string, image: ContentImage | undefined) =>
+    setContentAtPath(sectionId, path, image);
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -129,31 +164,45 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
           >
             <MousePointer2 className="size-3.5" /> {mode === "select" ? "Selecting" : "Select section"}
           </Button>
-          <span className="text-sm text-muted-foreground">Theme</span>
-          <ThemeSelector sessionId={activeSession.id} themeId={activeSession.site.theme.id} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void togglePreviewFullscreen()}
+            aria-label={isPreviewFullscreen ? "Exit fullscreen preview" : "View preview fullscreen"}
+          >
+            <Maximize2 className="size-3.5" />
+            {isPreviewFullscreen ? "Fullscreen" : "Fullscreen"}
+          </Button>
         </div>
         <div
-          ref={previewRef}
-          className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
-          onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-          onScroll={refreshSelectedRect}
+          ref={previewFullscreenRef}
+          className={`flex min-h-0 flex-1 flex-col ${isPreviewFullscreen ? "bg-muted/30" : ""}`}
         >
-          <SiteRenderer
-            site={activeSession.site}
-            hostRef={shadowHostRef}
-            editingSectionId={mode === "select" ? selectedSectionId : null}
-            onTextChange={updateSectionText}
-          />
-          {mode === "select" && selectedSection && selectedRect && (
-            <SectionEditorOverlay
-              section={selectedSection}
-              rect={selectedRect}
-              onThemeChange={(patch) => updateSection(selectedSection.id, (section) => ({ ...section, theme: { ...section.theme, ...patch } }))}
-              onContentPathChange={(path, value) => updateSectionText(selectedSection.id, path, value)}
-              onAskAssistant={requestAssistantEdit}
+          <div
+            ref={previewRef}
+            className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
+            onPointerDown={handlePointerDown}
+            onPointerUp={handlePointerUp}
+            onScroll={refreshSelectedRect}
+          >
+            <SiteRenderer
+              site={activeSession.site}
+              hostRef={shadowHostRef}
+              editingSectionId={mode === "select" ? selectedSectionId : null}
+              onTextChange={updateSectionText}
             />
-          )}
+            {mode === "select" && selectedSection && selectedRect && (
+              <SectionEditorOverlay
+                section={selectedSection}
+                rect={selectedRect}
+                onThemeChange={(patch) => updateSection(selectedSection.id, (section) => ({ ...section, theme: { ...section.theme, ...patch } }))}
+                onContentPathChange={(path, value) => updateSectionText(selectedSection.id, path, value)}
+                onImageChange={(path, image) => updateSectionImage(selectedSection.id, path, image)}
+                onAskAssistant={requestAssistantEdit}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>

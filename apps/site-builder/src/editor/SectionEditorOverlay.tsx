@@ -1,15 +1,37 @@
-import { LUCIDE_ICON_NAMES, type ContentListItem, type SectionNode, type SectionThemeOverride, type ThemeSpace, type ThemeTypography } from "@fe-site-builder/schema";
-import { MessageCircleMore, Type } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  getVariantDefinition,
+  LUCIDE_ICON_NAMES,
+  type ContentImage,
+  type ContentListItem,
+  type SectionNode,
+  type SectionThemeOverride,
+  type ThemeSpace,
+  type ThemeTypography,
+} from "@fe-site-builder/schema";
+import { ImagePlus, MessageCircleMore, Type, X } from "lucide-react";
+import { useMemo, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { sectionLabel } from "./selection";
 import { LucideIcon } from "@/preview/LucideIcon";
+import { resizeImageToDataUrl } from "@/lib/image";
+
+// Section art can be larger/more detailed than a brand logo, but still
+// bounded — see resizeImageToDataUrl's docstring for why this matters at
+// all (base64-in-localStorage, no real asset storage in this demo).
+const MAX_SECTION_IMAGE_DIMENSION = 960;
+
+interface ImageTarget {
+  path: string;
+  label: string;
+  image: ContentImage | undefined;
+}
 
 interface SectionEditorOverlayProps {
   section: SectionNode;
   rect: { left: number; top: number; width: number; height: number };
   onThemeChange: (patch: Pick<SectionThemeOverride, "typography" | "space" | "color">) => void;
   onContentPathChange: (path: string, value: string) => void;
+  onImageChange: (path: string, image: ContentImage | undefined) => void;
   onAskAssistant: () => void;
 }
 
@@ -25,14 +47,42 @@ export function toggleMarkdownMark(value: string, start: number, end: number, ma
   return `${before}${token}${selected}${token}${after}`;
 }
 
+function imageTargetsFor(section: SectionNode): ImageTarget[] {
+  const definition = getVariantDefinition(section.kind, section.variant);
+  if (!definition) return [];
+
+  const targets: ImageTarget[] = [];
+  for (const field of definition.fields) {
+    if (field.type === "image") {
+      targets.push({
+        path: field.key,
+        label: field.description || field.key,
+        image: section.content[field.key] as ContentImage | undefined,
+      });
+    } else if (field.type === "list" && field.itemFields?.includes("image")) {
+      const items = (section.content[field.key] as ContentListItem[] | undefined) ?? [];
+      items.forEach((item, index) => {
+        targets.push({
+          path: `${field.key}.${index}.image`,
+          label: item.title || item.label || `Item ${index + 1}`,
+          image: item.image,
+        });
+      });
+    }
+  }
+  return targets;
+}
+
 export function SectionEditorOverlay({
   section,
   rect,
   onThemeChange,
   onContentPathChange,
+  onImageChange,
   onAskAssistant,
 }: SectionEditorOverlayProps) {
   const [editing, setEditing] = useState(false);
+  const [editingImages, setEditingImages] = useState(false);
   const textFields = useMemo(
     () => Object.entries(section.content).filter(([, value]) => typeof value === "string") as [string, string][],
     [section.content],
@@ -48,9 +98,23 @@ export function SectionEditorOverlay({
         }))
       : [],
   ) : [];
+  const imageTargets = useMemo(() => imageTargetsFor(section), [section]);
   const backgroundColor = section.theme?.color?.surfaceDefault ?? "#ffffff";
   const textColor = section.theme?.color?.contentPrimary ?? "#111827";
   const top = Math.max(8, rect.top - 50);
+  const panelsBelowTop = top + 42 + (editing ? 178 : 0) + (iconItems.length > 0 ? 60 + iconItems.length * 32 : 0);
+
+  const handleImageUpload = async (target: ImageTarget, event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, MAX_SECTION_IMAGE_DIMENSION);
+      onImageChange(target.path, { src: dataUrl, alt: target.label });
+    } catch (error) {
+      console.error("Failed to process image upload:", error);
+    }
+  };
 
   return (
     <>
@@ -131,6 +195,11 @@ export function SectionEditorOverlay({
             <Type className="size-3" /> Text
           </Button>
         )}
+        {imageTargets.length > 0 && (
+          <Button type="button" variant={editingImages ? "secondary" : "ghost"} size="sm" className="h-7 px-2 text-xs" onClick={() => setEditingImages((value) => !value)}>
+            <ImagePlus className="size-3" /> Images
+          </Button>
+        )}
         <Button type="button" variant="default" size="sm" className="h-7 px-2 text-xs" onClick={onAskAssistant}>
           <MessageCircleMore className="size-3" /> Ask AI
         </Button>
@@ -191,6 +260,53 @@ export function SectionEditorOverlay({
               </label>
             ))}
           </div>
+        </div>
+      )}
+      {editingImages && imageTargets.length > 0 && (
+        <div
+          className="fixed z-20 w-80 max-h-96 overflow-y-auto rounded-lg border border-border bg-background p-3 shadow-lg"
+          style={{ left: Math.max(8, rect.left), top: panelsBelowTop }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+        >
+          <div className="mb-2 text-xs font-medium text-muted-foreground">Images</div>
+          <div className="space-y-2">
+            {imageTargets.map((target) => (
+              <div key={target.path} className="flex items-center gap-2">
+                <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-muted">
+                  {target.image ? (
+                    <img src={target.image.src} alt="" className="size-full object-cover" />
+                  ) : (
+                    <ImagePlus className="size-4 text-muted-foreground" />
+                  )}
+                </div>
+                <span className="min-w-0 flex-1 truncate text-sm">{target.label}</span>
+                <label className="cursor-pointer rounded border border-border px-2 py-1 text-xs hover:bg-accent">
+                  Upload
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(event) => void handleImageUpload(target, event)}
+                  />
+                </label>
+                {target.image && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${target.label} image`}
+                    onClick={() => onImageChange(target.path, undefined)}
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Or ask the assistant to find a photo — "Ask AI" can search stock photos for you.
+          </p>
         </div>
       )}
     </>
