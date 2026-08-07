@@ -1,4 +1,4 @@
-import { VARIANT_REGISTRY } from "@fe-site-builder/schema";
+import { LUCIDE_ICON_NAMES, VARIANT_REGISTRY } from "@fe-site-builder/schema";
 
 function describeRegistry(): string {
   return VARIANT_REGISTRY.map((def) => {
@@ -71,6 +71,12 @@ candidates, copy the chosen candidate's imageUrl into the image field's
 "credit" exactly — never invent stock-image URLs, ids, or photographer
 credits.`;
 
+const ICON_LIBRARY = `## Icon library
+When a list field allows an optional Lucide icon, use only one of these exact
+names: ${LUCIDE_ICON_NAMES.join(", ")}.
+Use icons sparingly to make features easier to scan; never invent an icon
+name or add an icon to every item by default.`;
+
 const BRAND_PROFILE = `## Brand profile
 You may be given the site's current brand profile as context (name,
 industry, voice, palette, etc. — whatever has been set so far). Use it to
@@ -102,6 +108,10 @@ const EDITING_RULES = `## Editing rules
   of site requested (e.g. header, hero, services, testimonials, cta,
   footer) — but adapt it to what's actually being asked for rather than
   always reaching for the same template.
+- Use the registry's variants as real compositional choices. Avoid the
+  default combination of centered hero, card grid, quote grid, and dark CTA
+  when another listed variant better fits the brand or creates a more varied
+  page rhythm.
 - Keep copy concise and plausible for the requested business/site — never
   use lorem ipsum.
 - You may use **bold** and _italic_ markers in text content when they add
@@ -123,6 +133,8 @@ ${SECTION_NODE_SHAPE}
 ${REGISTRY}
 
 ${STOCK_PHOTO_TOOL}
+
+${ICON_LIBRARY}
 
 ${BRAND_PROFILE}
 

@@ -7,6 +7,7 @@ import type {
 import type { ComponentType } from "react";
 import { useBrandStore } from "@/store/brandStore";
 import { MarkdownLite } from "./MarkdownLite";
+import { LucideIcon } from "./LucideIcon";
 
 type Content = Record<string, ContentValue>;
 
@@ -172,6 +173,37 @@ function HeroCenteredPoster({ content, editable, onTextChange }: SectionComponen
   );
 }
 
+function HeroOffsetCard({ content, editable, onTextChange }: SectionComponentProps) {
+  const img = image(content, "image");
+  const ctaLabel = text(content, "ctaLabel");
+  return (
+    <div className="pv-hero-offset">
+      {img && <ImageWithCredit image={img} className="pv-hero-offset-image" />}
+      <div className="pv-hero-offset-copy">
+        <h1 className="pv-heading">{richText(content, "headline", editable, onTextChange)}</h1>
+        <p className="pv-text">{richText(content, "subhead", editable, onTextChange)}</p>
+        {ctaLabel && <button type="button" className="pv-button"><InlineText value={ctaLabel} path="ctaLabel" editable={editable} onTextChange={onTextChange} /></button>}
+      </div>
+    </div>
+  );
+}
+
+function HeroImageBackdrop({ content, editable, onTextChange }: SectionComponentProps) {
+  const img = image(content, "image");
+  const ctaLabel = text(content, "ctaLabel");
+  return (
+    <div className="pv-hero-backdrop">
+      {img && <ImageWithCredit image={img} className="pv-hero-backdrop-image" />}
+      <div className="pv-hero-backdrop-scrim" />
+      <div className="pv-hero-backdrop-copy">
+        <h1 className="pv-heading">{richText(content, "headline", editable, onTextChange)}</h1>
+        <p className="pv-text">{richText(content, "subhead", editable, onTextChange)}</p>
+        {ctaLabel && <button type="button" className="pv-button"><InlineText value={ctaLabel} path="ctaLabel" editable={editable} onTextChange={onTextChange} /></button>}
+      </div>
+    </div>
+  );
+}
+
 function SocialProofStatStrip({ content, editable, onTextChange }: SectionComponentProps) {
   return (
     <div className="pv-stat-strip">
@@ -193,9 +225,44 @@ function ServicesIconGrid({ content, editable, onTextChange }: SectionComponentP
       <div className="pv-services-grid">
         {list(content, "items").map((item, i) => (
           <div key={i} className="pv-service-card">
+            <LucideIcon name={item.icon} className="pv-service-icon" />
             <h3 className="pv-service-title"><InlineText value={item.title ?? ""} path={`items.${i}.title`} editable={editable} onTextChange={onTextChange} /></h3>
             <p className="pv-text"><InlineText value={item.description ?? ""} path={`items.${i}.description`} editable={editable} onTextChange={onTextChange} /></p>
           </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ServicesEditorialList({ content, editable, onTextChange }: SectionComponentProps) {
+  const items = list(content, "items");
+  return (
+    <div className="pv-services-list">
+      {text(content, "heading") && <h2 className="pv-heading"><InlineText value={text(content, "heading")} path="heading" editable={editable} onTextChange={onTextChange} /></h2>}
+      <div>
+        {items.map((item, i) => (
+          <article key={i} className="pv-service-row">
+            <span className="pv-service-number">0{i + 1}</span>
+            <div><LucideIcon name={item.icon} className="pv-service-icon" /><h3 className="pv-service-title"><InlineText value={item.title ?? ""} path={`items.${i}.title`} editable={editable} onTextChange={onTextChange} /></h3><p className="pv-text"><InlineText value={item.description ?? ""} path={`items.${i}.description`} editable={editable} onTextChange={onTextChange} /></p></div>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ServicesBentoGrid({ content, editable, onTextChange }: SectionComponentProps) {
+  const items = list(content, "items");
+  return (
+    <div className="pv-services-bento">
+      {text(content, "heading") && <h2 className="pv-heading"><InlineText value={text(content, "heading")} path="heading" editable={editable} onTextChange={onTextChange} /></h2>}
+      <div className="pv-bento-grid">
+        {items.map((item, i) => (
+          <article key={i} className="pv-bento-card">
+            {item.image && <ImageWithCredit image={item.image} className="pv-bento-image" />}
+            <div className="pv-bento-copy"><LucideIcon name={item.icon} className="pv-service-icon" /><h3 className="pv-service-title"><InlineText value={item.title ?? ""} path={`items.${i}.title`} editable={editable} onTextChange={onTextChange} /></h3><p className="pv-text"><InlineText value={item.description ?? ""} path={`items.${i}.description`} editable={editable} onTextChange={onTextChange} /></p></div>
+          </article>
         ))}
       </div>
     </div>
@@ -222,6 +289,20 @@ function TestimonialsQuote({ content, editable, onTextChange }: SectionComponent
   );
 }
 
+function TestimonialsSpotlight({ content, editable, onTextChange }: SectionComponentProps) {
+  const featured = list(content, "items")[0];
+  if (!featured) return null;
+  return (
+    <div className="pv-testimonial-spotlight">
+      {text(content, "heading") && <span className="pv-eyebrow"><InlineText value={text(content, "heading")} path="heading" editable={editable} onTextChange={onTextChange} /></span>}
+      <blockquote>
+        <p>“<InlineText value={featured.quote ?? ""} path="items.0.quote" editable={editable} onTextChange={onTextChange} />”</p>
+        <footer><InlineText value={featured.author ?? ""} path="items.0.author" editable={editable} onTextChange={onTextChange} />{featured.role && <>, <InlineText value={featured.role} path="items.0.role" editable={editable} onTextChange={onTextChange} /></>}</footer>
+      </blockquote>
+    </div>
+  );
+}
+
 function CtaDarkBand({ content, editable, onTextChange }: SectionComponentProps) {
   return (
     <div className="pv-cta-band">
@@ -230,6 +311,15 @@ function CtaDarkBand({ content, editable, onTextChange }: SectionComponentProps)
       <button type="button" className="pv-button">
         {richText(content, "ctaLabel", editable, onTextChange)}
       </button>
+    </div>
+  );
+}
+
+function CtaSplitAction({ content, editable, onTextChange }: SectionComponentProps) {
+  return (
+    <div className="pv-cta-split">
+      <div><h2 className="pv-heading">{richText(content, "headline", editable, onTextChange)}</h2><p className="pv-text">{richText(content, "subhead", editable, onTextChange)}</p></div>
+      <button type="button" className="pv-button">{richText(content, "ctaLabel", editable, onTextChange)}</button>
     </div>
   );
 }
@@ -266,10 +356,16 @@ const SECTION_COMPONENTS: Record<string, ComponentType<SectionComponentProps>> =
   "site-header:simple": SiteHeaderSimple,
   "hero:split-image": HeroSplitImage,
   "hero:centered-poster": HeroCenteredPoster,
+  "hero:offset-card": HeroOffsetCard,
+  "hero:image-backdrop": HeroImageBackdrop,
   "social-proof:stat-strip": SocialProofStatStrip,
   "services:icon-grid": ServicesIconGrid,
+  "services:editorial-list": ServicesEditorialList,
+  "services:bento-grid": ServicesBentoGrid,
   "testimonials:quote": TestimonialsQuote,
+  "testimonials:spotlight": TestimonialsSpotlight,
   "cta:dark-band": CtaDarkBand,
+  "cta:split-action": CtaSplitAction,
   "footer:simple": FooterSimple,
 };
 

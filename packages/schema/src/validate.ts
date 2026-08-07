@@ -1,5 +1,6 @@
 import type { ContentImage, ContentListItem, ContentValue, SectionNode } from "./document";
 import { getVariantDefinition, type VariantFieldSpec } from "./registry";
+import { isLucideIconName } from "./icons";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -20,7 +21,11 @@ function isContentImage(value: unknown): value is ContentImage {
 function isContentListItem(value: unknown): value is ContentListItem {
   if (!isRecord(value)) return false;
   const textFields = ["title", "description", "quote", "author", "role", "value", "label"] as const;
-  return textFields.every((key) => value[key] === undefined || typeof value[key] === "string");
+  return (
+    textFields.every((key) => value[key] === undefined || typeof value[key] === "string") &&
+    (value.image === undefined || isContentImage(value.image))
+    && (value.icon === undefined || isLucideIconName(value.icon))
+  );
 }
 
 function matchesFieldType(value: unknown, spec: VariantFieldSpec): boolean {

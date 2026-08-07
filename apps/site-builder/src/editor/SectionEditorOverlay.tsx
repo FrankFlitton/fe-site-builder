@@ -1,14 +1,15 @@
-import type { SectionNode, SectionThemeOverride, ThemeSpace, ThemeTypography } from "@fe-site-builder/schema";
+import { LUCIDE_ICON_NAMES, type ContentListItem, type SectionNode, type SectionThemeOverride, type ThemeSpace, type ThemeTypography } from "@fe-site-builder/schema";
 import { MessageCircleMore, Type } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { sectionLabel } from "./selection";
+import { LucideIcon } from "@/preview/LucideIcon";
 
 interface SectionEditorOverlayProps {
   section: SectionNode;
   rect: { left: number; top: number; width: number; height: number };
   onThemeChange: (patch: Pick<SectionThemeOverride, "typography" | "space" | "color">) => void;
-  onContentChange: (key: string, value: string) => void;
+  onContentPathChange: (path: string, value: string) => void;
   onAskAssistant: () => void;
 }
 
@@ -28,7 +29,7 @@ export function SectionEditorOverlay({
   section,
   rect,
   onThemeChange,
-  onContentChange,
+  onContentPathChange,
   onAskAssistant,
 }: SectionEditorOverlayProps) {
   const [editing, setEditing] = useState(false);
@@ -38,6 +39,15 @@ export function SectionEditorOverlay({
   );
   const [field, setField] = useState<string>(textFields[0]?.[0] ?? "");
   const activeValue = textFields.find(([key]) => key === field)?.[1] ?? "";
+  const iconItems = section.kind === "services" ? Object.entries(section.content).flatMap(([key, value]) =>
+    Array.isArray(value)
+      ? (value as ContentListItem[]).map((item, index) => ({
+          path: `${key}.${index}.icon`,
+          label: item.title || item.label || `Item ${index + 1}`,
+          icon: item.icon,
+        }))
+      : [],
+  ) : [];
   const backgroundColor = section.theme?.color?.surfaceDefault ?? "#ffffff";
   const textColor = section.theme?.color?.contentPrimary ?? "#111827";
   const top = Math.max(8, rect.top - 50);
@@ -141,7 +151,7 @@ export function SectionEditorOverlay({
                 <Button key={mark} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => {
                   const input = document.getElementById(`section-field-${section.id}`) as HTMLTextAreaElement | null;
                   if (!input) return;
-                  onContentChange(field, toggleMarkdownMark(activeValue, input.selectionStart, input.selectionEnd, mark));
+                  onContentPathChange(field, toggleMarkdownMark(activeValue, input.selectionStart, input.selectionEnd, mark));
                 }}>{mark === "bold" ? "B" : "I"}</Button>
               ))}
             </span>
@@ -150,10 +160,37 @@ export function SectionEditorOverlay({
             id={`section-field-${section.id}`}
             aria-label={`Edit ${field}`}
             value={activeValue}
-            onChange={(event) => onContentChange(field, event.target.value)}
+            onChange={(event) => onContentPathChange(field, event.target.value)}
             className="min-h-20 w-full resize-y rounded border border-border bg-background p-2 text-sm"
           />
           <p className="mt-1 text-xs text-muted-foreground">Select words, then use B or I for emphasis.</p>
+        </div>
+      )}
+      {iconItems.length > 0 && (
+        <div
+          className="fixed z-20 w-80 rounded-lg border border-border bg-background p-3 shadow-lg"
+          style={{ left: Math.max(8, rect.left), top: top + 42 + (editing ? 178 : 0) }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+        >
+          <div className="mb-2 text-xs font-medium text-muted-foreground">Feature icons</div>
+          <div className="space-y-1.5">
+            {iconItems.map((item) => (
+              <label key={item.path} className="flex items-center gap-2 text-sm">
+                <LucideIcon name={item.icon} className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                <select
+                  aria-label={`Icon for ${item.label}`}
+                  value={item.icon ?? ""}
+                  onChange={(event) => onContentPathChange(item.path, event.target.value)}
+                  className="h-7 max-w-40 rounded border border-border bg-background px-1 text-xs"
+                >
+                  <option value="">No icon</option>
+                  {LUCIDE_ICON_NAMES.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
         </div>
       )}
     </>

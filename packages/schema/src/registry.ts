@@ -58,6 +58,28 @@ export const VARIANT_REGISTRY: VariantDefinition[] = [
     ],
   },
   {
+    kind: "hero",
+    variant: "offset-card",
+    label: "Offset image hero",
+    fields: [
+      { key: "headline", type: "text", required: true, description: "Primary headline" },
+      { key: "subhead", type: "longtext", required: false, description: "Supporting sentence" },
+      { key: "ctaLabel", type: "text", required: false, description: "Primary call-to-action button label" },
+      { key: "image", type: "image", required: false, description: "Large background image" },
+    ],
+  },
+  {
+    kind: "hero",
+    variant: "image-backdrop",
+    label: "Image backdrop hero",
+    fields: [
+      { key: "headline", type: "text", required: true, description: "Primary headline" },
+      { key: "subhead", type: "longtext", required: false, description: "Supporting sentence" },
+      { key: "ctaLabel", type: "text", required: false, description: "Primary call-to-action button label" },
+      { key: "image", type: "image", required: true, description: "Full-bleed background image" },
+    ],
+  },
+  {
     kind: "social-proof",
     variant: "stat-strip",
     label: "Stat strip",
@@ -82,8 +104,26 @@ export const VARIANT_REGISTRY: VariantDefinition[] = [
         type: "list",
         required: true,
         description: "Service/feature cards",
-        itemFields: ["title", "description"],
+        itemFields: ["title", "description", "icon (optional Lucide icon name)"],
       },
+    ],
+  },
+  {
+    kind: "services",
+    variant: "editorial-list",
+    label: "Editorial service list",
+    fields: [
+      { key: "heading", type: "text", required: false, description: "Section heading" },
+      { key: "items", type: "list", required: true, description: "Numbered services/features", itemFields: ["title", "description", "icon (optional Lucide icon name)"] },
+    ],
+  },
+  {
+    kind: "services",
+    variant: "bento-grid",
+    label: "Image bento grid",
+    fields: [
+      { key: "heading", type: "text", required: false, description: "Section heading" },
+      { key: "items", type: "list", required: true, description: "Three to five image-led features; use an icon when no image helps", itemFields: ["title", "description", "image", "icon (optional Lucide icon name)"] },
     ],
   },
   {
@@ -102,9 +142,28 @@ export const VARIANT_REGISTRY: VariantDefinition[] = [
     ],
   },
   {
+    kind: "testimonials",
+    variant: "spotlight",
+    label: "Spotlight testimonial",
+    fields: [
+      { key: "heading", type: "text", required: false, description: "Section heading" },
+      { key: "items", type: "list", required: true, description: "One featured testimonial, optionally with supporting quotes", itemFields: ["quote", "author", "role"] },
+    ],
+  },
+  {
     kind: "cta",
     variant: "dark-band",
     label: "Call-to-action band",
+    fields: [
+      { key: "headline", type: "text", required: true, description: "Call-to-action headline" },
+      { key: "subhead", type: "longtext", required: false, description: "Supporting sentence" },
+      { key: "ctaLabel", type: "text", required: true, description: "Button label" },
+    ],
+  },
+  {
+    kind: "cta",
+    variant: "split-action",
+    label: "Split call-to-action",
     fields: [
       { key: "headline", type: "text", required: true, description: "Call-to-action headline" },
       { key: "subhead", type: "longtext", required: false, description: "Supporting sentence" },

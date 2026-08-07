@@ -1,4 +1,5 @@
 import type { SectionThemeOverride, SiteTheme } from "./theme";
+import type { LucideIconName } from "./icons";
 
 export type SectionKind =
   | "site-header"
@@ -36,6 +37,10 @@ export interface ContentListItem {
   role?: string;
   value?: string;
   label?: string;
+  /** Optional per-item image, used by image-led layouts such as bento grids. */
+  image?: ContentImage;
+  /** A name from the supported Lucide icon catalog. */
+  icon?: LucideIconName;
 }
 
 export type ContentValue = string | string[] | ContentImage | ContentListItem[];

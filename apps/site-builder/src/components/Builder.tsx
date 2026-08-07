@@ -150,7 +150,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
               section={selectedSection}
               rect={selectedRect}
               onThemeChange={(patch) => updateSection(selectedSection.id, (section) => ({ ...section, theme: { ...section.theme, ...patch } }))}
-              onContentChange={(key, value) => updateSection(selectedSection.id, (section) => ({ ...section, content: { ...section.content, [key]: value } }))}
+              onContentPathChange={(path, value) => updateSectionText(selectedSection.id, path, value)}
               onAskAssistant={requestAssistantEdit}
             />
           )}
