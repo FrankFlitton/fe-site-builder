@@ -15,6 +15,7 @@
     "@assistant-ui/react": "^0.15.8",
     "@assistant-ui/react-markdown": "^0.14.9",
     "@fe-site-builder/schema": "*",
+    "@fe-site-builder/preview-runtime": "*",
     "@fontsource-variable/dm-sans": "^5.3.0",
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/geist": "^5.3.0",

@@ -1,0 +1,11 @@
+{
+  "name": "@fe-site-builder/agentic-engine",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "dependencies": { "@fe-site-builder/schema": "*", "@fe-site-builder/storage": "*" },
+  "devDependencies": { "@types/node": "^24.13.3", "typescript": "~6.0.2", "vitest": "^4.1.10" }
+}

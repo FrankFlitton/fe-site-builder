@@ -3,6 +3,8 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import {
   createEmptySite,
   createNodeId,
+  type AgenticArtifact,
+  type GenerationMode,
   type SiteDocument,
 } from "@fe-site-builder/schema";
 import type {
@@ -31,6 +33,11 @@ export interface Session {
   updatedAt: number;
   messages: ChatMessage[];
   site: SiteDocument;
+  /** Structured and agentic artifacts intentionally remain independent. */
+  generationMode?: GenerationMode;
+  agentic?: AgenticArtifact;
+  /** Server UUID, once this optimistic local chat has been hydrated. */
+  apiChatId?: string;
 }
 
 interface SessionsState {
@@ -65,6 +72,8 @@ interface SessionsState {
     sessionId: string,
     updater: (site: SiteDocument) => SiteDocument,
   ) => void;
+  setGenerationMode: (sessionId: string, mode: GenerationMode) => void;
+  setAgenticArtifact: (sessionId: string, artifact: AgenticArtifact, apiChatId?: string) => void;
 }
 
 function createSessionRecord(title: string): Session {
@@ -250,6 +259,22 @@ export const useSessionsStore = create<SessionsState>()(
               },
             },
           };
+        });
+      },
+
+      setGenerationMode: (sessionId, generationMode) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return { sessions: { ...state.sessions, [sessionId]: { ...session, generationMode, updatedAt: Date.now() } } };
+        });
+      },
+
+      setAgenticArtifact: (sessionId, agentic, apiChatId) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return { sessions: { ...state.sessions, [sessionId]: { ...session, agentic, apiChatId: apiChatId ?? session.apiChatId, updatedAt: Date.now() } } };
         });
       },
     }),

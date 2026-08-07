@@ -9,6 +9,7 @@ import { SiteRenderer } from "@/preview/SiteRenderer";
 import { Button } from "@/components/ui/button";
 import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
 import { bestIntersectingSection } from "@/editor/selection";
+import { AgenticPreview } from "@/preview/AgenticPreview";
 
 export function Builder() {
   const activeSession = useSessionsStore((state) =>
@@ -21,6 +22,7 @@ export function Builder() {
 
 function BuilderContent({ activeSession }: { activeSession: Session }) {
   const updateSite = useSessionsStore((state) => state.updateSite);
+  const setGenerationMode = useSessionsStore((state) => state.setGenerationMode);
   const mode = useSelectionStore((state) => state.mode);
   const selectedSectionId = useSelectionStore((state) => state.selectedSectionId);
   const setMode = useSelectionStore((state) => state.setMode);
@@ -34,6 +36,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
 
   const sections = activeSession.site.pages[0]?.sections ?? [];
+  const generationMode = activeSession.generationMode ?? "structured";
   const selectedSection = sections.find((section) => section.id === selectedSectionId);
 
   const refreshSelectedRect = useCallback(() => {
@@ -156,6 +159,13 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
       </RuntimeProvider>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-4 py-2">
+          <label className="text-xs text-muted-foreground">
+            <span className="sr-only">Generation mode</span>
+            <select className="rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground" value={generationMode} onChange={(event) => setGenerationMode(activeSession.id, event.target.value as "structured" | "agentic")}>
+              <option value="structured">Structured</option>
+              <option value="agentic">Agentic HTML</option>
+            </select>
+          </label>
           <Button
             type="button"
             variant={mode === "select" ? "default" : "outline"}
@@ -179,7 +189,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
           ref={previewFullscreenRef}
           className={`flex min-h-0 flex-1 flex-col ${isPreviewFullscreen ? "bg-muted/30" : ""}`}
         >
-          <div
+          {generationMode === "agentic" ? <AgenticPreview chatId={activeSession.apiChatId} artifact={activeSession.agentic} /> : <div
             ref={previewRef}
             className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
             onPointerDown={handlePointerDown}
@@ -202,7 +212,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
                 onAskAssistant={requestAssistantEdit}
               />
             )}
-          </div>
+          </div>}
         </div>
       </div>
     </div>

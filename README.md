@@ -1,5 +1,21 @@
 # fe-site-builder
 
+## Agentic HTML preview (development)
+
+The structured builder remains available by default. The `Agentic HTML` mode
+renders only promoted static project revisions from the API. Start the two
+processes in separate terminals:
+
+```bash
+npm run dev -w apps/api
+npm run dev
+```
+
+The API stores its SQLite database and revisioned projects under `data/`
+(ignored by Git). Set `BUILDER_ORIGIN` when the Vite origin differs from
+`http://localhost:5173`. An Agent SDK adapter is intentionally server-only;
+no provider credential is read by the browser.
+
 A frontend-only, conversational website builder. Describe a site in a chat
 interface; an LLM builds it as a structured document and it renders live in
 a sandboxed preview beside the chat. Further conversation refines it —

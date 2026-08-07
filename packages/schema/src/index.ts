@@ -6,3 +6,4 @@ export * from "./palette";
 export * from "./icons";
 export * from "./factory";
 export * from "./validate";
+export * from "./agentic";
