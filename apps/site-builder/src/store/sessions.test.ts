@@ -1,0 +1,97 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { useSessionsStore } from "./sessions";
+
+const STORAGE_KEY = "fe-site-builder.sessions";
+
+function resetStore() {
+  localStorage.clear();
+  useSessionsStore.setState({ sessions: {}, activeSessionId: null });
+}
+
+describe("useSessionsStore", () => {
+  beforeEach(resetStore);
+
+  it("creates a session with an empty site and marks it active", () => {
+    const id = useSessionsStore.getState().createSession("My site");
+    const state = useSessionsStore.getState();
+
+    expect(state.activeSessionId).toBe(id);
+    expect(state.sessions[id]?.title).toBe("My site");
+    expect(state.sessions[id]?.site.pages).toHaveLength(1);
+    expect(state.sessions[id]?.messages).toEqual([]);
+  });
+
+  it("appends chat messages to the right session only", () => {
+    const idA = useSessionsStore.getState().createSession("A");
+    const idB = useSessionsStore.getState().createSession("B");
+
+    useSessionsStore.getState().addMessage(idA, { role: "user", content: "hi" });
+
+    expect(useSessionsStore.getState().sessions[idA]?.messages).toHaveLength(1);
+    expect(useSessionsStore.getState().sessions[idB]?.messages).toHaveLength(0);
+  });
+
+  it("applies a site updater immutably and bumps updatedAt", () => {
+    const id = useSessionsStore.getState().createSession();
+    const before = useSessionsStore.getState().sessions[id]!;
+
+    useSessionsStore.getState().updateSite(id, (site) => ({
+      ...site,
+      pages: [{ ...site.pages[0]!, title: "Updated" }],
+    }));
+
+    const after = useSessionsStore.getState().sessions[id]!;
+    expect(after.site.pages[0]?.title).toBe("Updated");
+    expect(after.site).not.toBe(before.site);
+  });
+
+  it("updates a single message's content in place, leaving others untouched", () => {
+    const id = useSessionsStore.getState().createSession();
+    useSessionsStore.getState().addMessage(id, { role: "user", content: "hi" });
+    const assistantMessage = useSessionsStore
+      .getState()
+      .addMessage(id, { role: "assistant", content: "" });
+
+    useSessionsStore.getState().updateMessageContent(id, assistantMessage.id, "hel");
+    useSessionsStore.getState().updateMessageContent(id, assistantMessage.id, "hello");
+
+    const messages = useSessionsStore.getState().sessions[id]!.messages;
+    expect(messages[0]?.content).toBe("hi");
+    expect(messages[1]?.content).toBe("hello");
+  });
+
+  it("deletes a session and falls back active id to another session", () => {
+    const idA = useSessionsStore.getState().createSession("A");
+    const idB = useSessionsStore.getState().createSession("B");
+    useSessionsStore.getState().setActiveSession(idA);
+
+    useSessionsStore.getState().deleteSession(idA);
+
+    const state = useSessionsStore.getState();
+    expect(state.sessions[idA]).toBeUndefined();
+    expect(state.activeSessionId).toBe(idB);
+  });
+
+  it("persists session state to localStorage under the expected key", () => {
+    const id = useSessionsStore.getState().createSession("Persisted");
+
+    const raw = localStorage.getItem(STORAGE_KEY);
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!);
+    expect(parsed.state.sessions[id].title).toBe("Persisted");
+  });
+
+  it("rehydrates state from localStorage", async () => {
+    const id = useSessionsStore.getState().createSession("Reloaded");
+    const persisted = localStorage.getItem(STORAGE_KEY)!;
+
+    resetStore();
+    expect(useSessionsStore.getState().sessions[id]).toBeUndefined();
+
+    localStorage.setItem(STORAGE_KEY, persisted);
+    await useSessionsStore.persist.rehydrate();
+
+    expect(useSessionsStore.getState().sessions[id]?.title).toBe("Reloaded");
+    expect(useSessionsStore.getState().activeSessionId).toBe(id);
+  });
+});
