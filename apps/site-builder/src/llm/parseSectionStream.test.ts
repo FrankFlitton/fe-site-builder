@@ -42,7 +42,7 @@ describe("extractNextJsonObject", () => {
   });
 
   it("supports incremental extraction as chunks accumulate", () => {
-    const full = '[{"kind":"message","text":"done"}]';
+    const full = '[{"type":"message","text":"done"}]';
     let buffer = "";
     let found: unknown = null;
     for (const ch of full) {
@@ -53,49 +53,73 @@ describe("extractNextJsonObject", () => {
         buffer = buffer.slice(result.consumed);
       }
     }
-    expect(found).toEqual({ kind: "message", text: "done" });
+    expect(found).toEqual({ type: "message", text: "done" });
   });
 });
 
+const validSection = {
+  type: "section",
+  node: { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Hi" } },
+};
+
 describe("extractNextStreamItem", () => {
   it("extracts a valid section item", () => {
-    const buffer = JSON.stringify({
-      kind: "section",
-      node: { id: "hero", type: "section" },
-    });
-    const result = extractNextStreamItem(buffer);
-    expect(result?.item).toEqual({
-      kind: "section",
-      node: { id: "hero", type: "section" },
-    });
+    const buffer = JSON.stringify(validSection);
+    expect(extractNextStreamItem(buffer)?.item).toEqual(validSection);
   });
 
   it("extracts a valid message item with an optional title", () => {
     const buffer = JSON.stringify({
-      kind: "message",
+      type: "message",
       text: "Built it.",
       title: "My Site",
     });
     expect(extractNextStreamItem(buffer)?.item).toEqual({
-      kind: "message",
+      type: "message",
       text: "Built it.",
       title: "My Site",
     });
   });
 
-  it("returns null when no complete object is present yet", () => {
-    expect(extractNextStreamItem('{"kind":"secti')).toBeNull();
+  it("extracts a valid brand item with only some fields set", () => {
+    const buffer = JSON.stringify({
+      type: "brand",
+      profile: { name: "Fresh Roast", industry: "coffee shop" },
+    });
+    expect(extractNextStreamItem(buffer)?.item).toEqual({
+      type: "brand",
+      profile: { name: "Fresh Roast", industry: "coffee shop" },
+    });
   });
 
-  it("throws when the object is neither a section nor a message", () => {
-    expect(() => extractNextStreamItem(JSON.stringify({ kind: "unknown" }))).toThrow(
-      "neither",
+  it("extracts a brand item with a palette", () => {
+    const buffer = JSON.stringify({
+      type: "brand",
+      profile: { palette: { primary: "#2563eb" } },
+    });
+    const result = extractNextStreamItem(buffer);
+    expect(result?.item.type).toBe("brand");
+  });
+
+  it("returns null when no complete object is present yet", () => {
+    expect(extractNextStreamItem('{"type":"secti')).toBeNull();
+  });
+
+  it("throws when the object matches none of the known item types", () => {
+    expect(() => extractNextStreamItem(JSON.stringify({ type: "unknown" }))).toThrow(
+      "not a",
     );
   });
 
   it("throws when a section item's node fails schema validation", () => {
     expect(() =>
-      extractNextStreamItem(JSON.stringify({ kind: "section", node: { id: "only-id" } })),
-    ).toThrow("neither");
+      extractNextStreamItem(JSON.stringify({ type: "section", node: { id: "only-id" } })),
+    ).toThrow("not a");
+  });
+
+  it("throws when a brand item's profile has a field of the wrong type", () => {
+    expect(() =>
+      extractNextStreamItem(JSON.stringify({ type: "brand", profile: { name: 5 } })),
+    ).toThrow("not a");
   });
 });

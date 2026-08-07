@@ -1,14 +1,39 @@
-import { isSiteNode, type SiteNode } from "@fe-site-builder/schema";
+import { isSectionNode, type BrandProfile, type SectionNode } from "@fe-site-builder/schema";
 
 export type StreamItem =
-  | { kind: "section"; node: SiteNode }
-  | { kind: "message"; text: string; title?: string };
+  | { type: "brand"; profile: Partial<BrandProfile> }
+  | { type: "section"; node: SectionNode }
+  | { type: "message"; text: string; title?: string };
+
+function isPartialBrandProfile(value: unknown): value is Partial<BrandProfile> {
+  if (typeof value !== "object" || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  const optionalString = (key: string) => obj[key] === undefined || typeof obj[key] === "string";
+  if (!optionalString("name")) return false;
+  if (!optionalString("industry")) return false;
+  if (!optionalString("audience")) return false;
+  if (!optionalString("positioning")) return false;
+  if (!optionalString("voice")) return false;
+  if (!optionalString("desiredAction")) return false;
+  if (obj.styleSignals !== undefined) {
+    if (!Array.isArray(obj.styleSignals) || !obj.styleSignals.every((s) => typeof s === "string")) {
+      return false;
+    }
+  }
+  if (obj.palette !== undefined) {
+    if (typeof obj.palette !== "object" || obj.palette === null) return false;
+    const palette = obj.palette as Record<string, unknown>;
+    if (typeof palette.primary !== "string") return false;
+  }
+  return true;
+}
 
 function isStreamItem(value: unknown): value is StreamItem {
   if (typeof value !== "object" || value === null) return false;
   const obj = value as Record<string, unknown>;
-  if (obj.kind === "section") return isSiteNode(obj.node);
-  if (obj.kind === "message") {
+  if (obj.type === "brand") return isPartialBrandProfile(obj.profile);
+  if (obj.type === "section") return isSectionNode(obj.node);
+  if (obj.type === "message") {
     if (typeof obj.text !== "string") return false;
     if (obj.title !== undefined && typeof obj.title !== "string") return false;
     return true;
@@ -63,7 +88,7 @@ export function extractNextJsonObject(
   return null;
 }
 
-/** Extracts and validates the next section/message item from a streaming buffer. */
+/** Extracts and validates the next brand/section/message item from a streaming buffer. */
 export function extractNextStreamItem(
   buffer: string,
 ): { item: StreamItem; consumed: number } | null {
@@ -71,7 +96,7 @@ export function extractNextStreamItem(
   if (!result) return null;
   if (!isStreamItem(result.value)) {
     throw new Error(
-      'Model response contained an object that was neither a "section" nor a "message" item.',
+      'Model response contained an object that was not a "brand", "section", or "message" item.',
     );
   }
   return { item: result.value, consumed: result.consumed };

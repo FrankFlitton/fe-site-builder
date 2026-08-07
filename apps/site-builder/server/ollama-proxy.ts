@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { Ollama } from "ollama";
+import { Ollama, type Message } from "ollama";
+import {
+  SEARCH_STOCK_PHOTOS_TOOL,
+  parseStockPhotoSearchInput,
+  searchStockPhotos,
+} from "./pexels.js";
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -27,7 +32,62 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
  * the Vite dev/preview server process, so the provider API key never
  * ships in the client bundle or crosses into the browser at all.
  */
-export function ollamaProxyPlugin(apiKey: string | undefined): Plugin {
+/**
+ * Gives a tool-capable model one bounded opportunity to search for an image
+ * before the streamed page generation pass. The tool response is intentionally
+ * small: it is enough to choose a photo but cannot cause asset-library context
+ * to balloon. If a model does not support tools, generation still proceeds.
+ */
+async function enrichWithStockPhotoResults(
+  ollama: Ollama,
+  model: string,
+  messages: Message[],
+  pexelsApiKey: string | undefined,
+): Promise<Message[]> {
+  if (!pexelsApiKey) return messages;
+
+  try {
+    const decision = await ollama.chat({
+      model,
+      messages,
+      stream: false,
+      tools: [SEARCH_STOCK_PHOTOS_TOOL],
+    });
+    const toolCall = decision.message.tool_calls?.find(
+      (call) => call.function.name === "search_stock_photos",
+    );
+    if (!toolCall) return messages;
+
+    let content: string;
+    try {
+      const input = parseStockPhotoSearchInput(toolCall.function.arguments);
+      const candidates = await searchStockPhotos(input, pexelsApiKey);
+      content = JSON.stringify({ candidates });
+    } catch (error) {
+      // A stock-image failure must not prevent the user from receiving a page.
+      // The model receives a tool result and can use a placeholder/brand asset.
+      content = JSON.stringify({
+        candidates: [],
+        error: error instanceof Error ? error.message : "Stock photo search failed.",
+      });
+    }
+
+    return [
+      ...messages,
+      decision.message,
+      { role: "tool", tool_name: "search_stock_photos", content },
+    ];
+  } catch {
+    // Some locally selected models may not implement tool calling. Fall back to
+    // the existing JSON-only generation flow rather than making them unusable.
+    return messages;
+  }
+}
+
+export function ollamaProxyPlugin(
+  apiKey: string | undefined,
+  pexelsApiKey: string | undefined,
+): Plugin {
   return {
     name: "ollama-proxy",
     configureServer(server) {
@@ -57,9 +117,16 @@ export function ollamaProxyPlugin(apiKey: string | undefined): Plugin {
         });
 
         try {
+          const messages = await enrichWithStockPhotoResults(
+            ollama,
+            body.model,
+            body.messages,
+            pexelsApiKey,
+          );
+
           const stream = await ollama.chat({
             model: body.model,
-            messages: body.messages,
+            messages,
             stream: true,
             // Every request from this app expects a single JSON object back
             // (see src/llm/systemPrompt.ts) — there is no plain-chat mode.

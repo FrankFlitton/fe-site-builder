@@ -1,16 +1,19 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
+  WebSpeechDictationAdapter,
   type AppendMessage,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { useSessionsStore, type ChatMessage } from "@/store/sessions";
 import { useModelStore } from "@/store/modelStore";
+import { useBrandStore } from "@/store/brandStore";
+import { useSelectionStore } from "@/store/selectionStore";
 import { streamChat, type ChatMessageInput } from "@/llm/client";
-import { extractNextStreamItem } from "@/llm/parseSectionStream";
 import { SYSTEM_PROMPT } from "@/llm/systemPrompt";
-import type { SiteNode } from "@fe-site-builder/schema";
+import { runGeneration } from "@/chat/runGeneration";
+import { isBrandCapsuleMeaningful, toBrandCapsule } from "@fe-site-builder/schema";
 
 const convertMessage = (message: ChatMessage): ThreadMessageLike => ({
   id: message.id,
@@ -38,7 +41,13 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const modelId = useModelStore((state) => state.selectedModelId);
   const [isRunning, setIsRunning] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
-
+  const dictationAdapter = useMemo(
+    () =>
+      WebSpeechDictationAdapter.isSupported()
+        ? new WebSpeechDictationAdapter()
+        : undefined,
+    [],
+  );
   const onNew = useCallback(
     async (message: AppendMessage) => {
       if (!sessionId) return;
@@ -46,29 +55,26 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         throw new Error("Only text messages are supported right now");
       }
       const input = message.content[0].text;
+      const targetSectionId = useSelectionStore.getState().consumeAssistantTarget();
+      const targetSection = targetSectionId
+        ? useSessionsStore.getState().sessions[sessionId]?.site.pages[0]?.sections.find((section) => section.id === targetSectionId)
+        : undefined;
 
-      // Snapshot conversation + page state before adding this turn, so the
-      // model gets clean history (no raw JSON blobs) plus fresh ground truth
-      // for the page it's editing.
+      // Snapshot conversation before adding this turn, so the model gets
+      // clean history (no raw JSON blobs) — page state is re-read fresh
+      // per attempt inside runGeneration, not snapshotted here.
       const priorSession = useSessionsStore.getState().sessions[sessionId]!;
       const history: ChatMessageInput[] = priorSession.messages.map((m) => ({
         role: m.role,
         content: m.content,
       }));
-      const currentSections = priorSession.site.pages[0]?.sections ?? [];
+
+      const brandCapsule = toBrandCapsule(useBrandStore.getState().profile);
+      const brandContext = isBrandCapsuleMeaningful(brandCapsule)
+        ? `\n\nBrand profile (JSON):\n${JSON.stringify(brandCapsule)}`
+        : "";
 
       addMessage(sessionId, { role: "user", content: input });
-
-      const requestMessages: ChatMessageInput[] = [
-        { role: "system", content: SYSTEM_PROMPT },
-        ...history,
-        {
-          role: "user",
-          content: `Current page sections (JSON):\n${JSON.stringify(
-            currentSections,
-          )}\n\nInstruction: ${input}`,
-        },
-      ];
 
       const assistantMessage = addMessage(sessionId, {
         role: "assistant",
@@ -80,47 +86,43 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setIsRunning(true);
 
       try {
-        let buffer = "";
-        const sections: SiteNode[] = [];
-        let sawMessage = false;
-
-        for await (const chunk of streamChat(modelId, requestMessages, controller.signal)) {
-          buffer += chunk;
-
-          let extracted;
-          while ((extracted = extractNextStreamItem(buffer))) {
-            buffer = buffer.slice(extracted.consumed);
-            const item = extracted.item;
-
-            if (item.kind === "section") {
-              const existingIndex = sections.findIndex((s) => s.id === item.node.id);
-              if (existingIndex === -1) sections.push(item.node);
-              else sections[existingIndex] = item.node;
-
-              updateSite(sessionId, (site) => ({
-                ...site,
-                pages: site.pages.map((page, index) =>
-                  index === 0 ? { ...page, sections: [...sections] } : page,
-                ),
-              }));
-            } else {
-              sawMessage = true;
-              updateMessageContent(sessionId, assistantMessage.id, item.text);
-              if (item.title) renameSession(sessionId, item.title);
-            }
-          }
-        }
-
-        if (!sawMessage) {
-          if (sections.length === 0) {
-            throw new Error("Model response didn't contain any page content.");
-          }
-          updateMessageContent(
-            sessionId,
-            assistantMessage.id,
-            "Updated the page (the model didn't send a closing summary).",
-          );
-        }
+        await runGeneration(controller.signal, {
+          streamChat: (signal) => {
+            const currentSections =
+              useSessionsStore.getState().sessions[sessionId]?.site.pages[0]?.sections ?? [];
+            const scopedContext = targetSection
+              ? `\n\nScoped edit target (JSON):\n${JSON.stringify(targetSection)}\n\nThis is a scoped edit. Return ONLY this section with the same id (${targetSection.id}) if it changes. Do not return, add, remove, or modify any other section.`
+              : "";
+            const requestMessages: ChatMessageInput[] = [
+              { role: "system", content: SYSTEM_PROMPT },
+              ...history,
+              {
+                role: "user",
+                content: `Current page sections (JSON):\n${JSON.stringify(
+                  currentSections,
+                )}${brandContext}${scopedContext}\n\nInstruction: ${input}`,
+              },
+            ];
+            return streamChat(modelId, requestMessages, signal);
+          },
+          getCurrentSections: () =>
+            useSessionsStore.getState().sessions[sessionId]?.site.pages[0]?.sections ?? [],
+          applySections: (sections) => {
+            updateSite(sessionId, (site) => ({
+              ...site,
+              pages: site.pages.map((page, index) =>
+                index === 0 ? { ...page, sections } : page,
+              ),
+            }));
+          },
+          applyBrand: (profile) => useBrandStore.getState().fillMissing(profile),
+          allowedSectionId: targetSection?.id,
+          setStatus: (text) => updateMessageContent(sessionId, assistantMessage.id, text),
+          setFinalMessage: (text, title) => {
+            updateMessageContent(sessionId, assistantMessage.id, text);
+            if (title) renameSession(sessionId, title);
+          },
+        });
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
           updateMessageContent(
@@ -136,7 +138,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         abortRef.current = null;
       }
     },
-    [sessionId, addMessage, updateMessageContent, updateSite, renameSession, modelId],
+    [
+      sessionId,
+      addMessage,
+      updateMessageContent,
+      updateSite,
+      renameSession,
+      modelId,
+    ],
   );
 
   const onCancel = useCallback(async () => {
@@ -149,6 +158,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     convertMessage,
     onNew,
     onCancel,
+    adapters: dictationAdapter ? { dictation: dictationAdapter } : undefined,
   });
 
   return (

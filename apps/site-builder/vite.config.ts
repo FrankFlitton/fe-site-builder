@@ -13,7 +13,11 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, repoRoot, '')
 
   return {
-    plugins: [react(), tailwindcss(), ollamaProxyPlugin(env.OLLAMA_CLOUD_KEY)],
+    plugins: [
+      react(),
+      tailwindcss(),
+      ollamaProxyPlugin(env.OLLAMA_CLOUD_KEY, env.PEXELS_API_KEY),
+    ],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, './src'),

@@ -1,28 +1,21 @@
-import { useEffect } from "react";
-import { useSessionsStore } from "@/store/sessions";
-import { SessionSidebar } from "@/components/SessionSidebar";
+import { createBrowserRouter, RouterProvider } from "react-router";
+import { Layout } from "@/routes/Layout";
 import { Builder } from "@/components/Builder";
+import { BrandSettings } from "@/components/BrandSettings";
+
+const router = createBrowserRouter([
+  {
+    path: "/",
+    element: <Layout />,
+    children: [
+      { index: true, element: <Builder /> },
+      { path: "brand", element: <BrandSettings /> },
+    ],
+  },
+]);
 
 function App() {
-  const activeSessionId = useSessionsStore((state) => state.activeSessionId);
-  const hasActiveSession = useSessionsStore((state) =>
-    state.activeSessionId ? Boolean(state.sessions[state.activeSessionId]) : false,
-  );
-  useEffect(() => {
-    const state = useSessionsStore.getState();
-    if (!state.activeSessionId || !state.sessions[state.activeSessionId]) {
-      state.createSession();
-    }
-    // Runs once on mount; reads live store state so React StrictMode's
-    // double-invoke in dev doesn't create two sessions from a stale closure.
-  }, []);
-
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
-      <SessionSidebar />
-      {activeSessionId && hasActiveSession ? <Builder /> : null}
-    </div>
-  );
+  return <RouterProvider router={router} />;
 }
 
 export default App;

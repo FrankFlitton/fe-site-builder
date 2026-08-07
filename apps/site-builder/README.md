@@ -1,5 +1,24 @@
 # React + TypeScript + Vite
 
+## Local configuration
+
+The development proxy reads environment variables from a `.env` file at the
+repository root:
+
+```bash
+OLLAMA_CLOUD_KEY=...
+PEXELS_API_KEY=...
+```
+
+`PEXELS_API_KEY` is optional. When present, tool-capable models can call
+`search_stock_photos` during generation. The proxy uses the key server-side,
+searches Pexels, and returns at most eight attributed candidates. The rendered
+site displays photographer/Pexels credit and links back to the source photo.
+
+Pexels issues an API key immediately from its developer dashboard. The builder
+must retain the visible Pexels link and photographer credit required by the
+[Pexels API guidelines](https://www.pexels.com/api/documentation/).
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

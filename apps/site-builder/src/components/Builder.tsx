@@ -1,7 +1,15 @@
-import { useSessionsStore } from "@/store/sessions";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MousePointer2 } from "lucide-react";
+import { type SectionNode } from "@fe-site-builder/schema";
+import { useSessionsStore, type Session } from "@/store/sessions";
+import { useSelectionStore } from "@/store/selectionStore";
 import { RuntimeProvider } from "@/chat/RuntimeProvider";
 import { Thread } from "@/components/assistant-ui/thread";
 import { SiteRenderer } from "@/preview/SiteRenderer";
+import { ThemeSelector } from "@/components/ThemeSelector";
+import { Button } from "@/components/ui/button";
+import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
+import { bestIntersectingSection } from "@/editor/selection";
 
 export function Builder() {
   const activeSession = useSessionsStore((state) =>
@@ -9,6 +17,100 @@ export function Builder() {
   );
 
   if (!activeSession) return null;
+  return <BuilderContent activeSession={activeSession} />;
+}
+
+function BuilderContent({ activeSession }: { activeSession: Session }) {
+  const updateSite = useSessionsStore((state) => state.updateSite);
+  const mode = useSelectionStore((state) => state.mode);
+  const selectedSectionId = useSelectionStore((state) => state.selectedSectionId);
+  const setMode = useSelectionStore((state) => state.setMode);
+  const select = useSelectionStore((state) => state.select);
+  const requestAssistantEdit = useSelectionStore((state) => state.requestAssistantEdit);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const shadowHostRef = useRef<HTMLDivElement | null>(null);
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const [selectedRect, setSelectedRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+
+  const sections = activeSession.site.pages[0]?.sections ?? [];
+  const selectedSection = sections.find((section) => section.id === selectedSectionId);
+
+  const refreshSelectedRect = useCallback(() => {
+    if (!selectedSectionId || !previewRef.current || !shadowHostRef.current?.shadowRoot) {
+      setSelectedRect(null);
+      return;
+    }
+    const element = shadowHostRef.current.shadowRoot.getElementById(selectedSectionId);
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    // The editor floats in the light DOM while the page scrolls beneath it,
+    // so retain viewport coordinates rather than coordinates in the scrolling
+    // panel's content space.
+    setSelectedRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  }, [selectedSectionId]);
+
+  useEffect(() => {
+    refreshSelectedRect();
+    window.addEventListener("resize", refreshSelectedRect);
+    return () => window.removeEventListener("resize", refreshSelectedRect);
+  }, [refreshSelectedRect, activeSession.site]);
+
+  const selectFromPoint = useCallback((x: number, y: number) => {
+    const root = shadowHostRef.current?.shadowRoot;
+    const target = root?.elementFromPoint(x, y);
+    const section = target?.closest(".pv-section") as HTMLElement | null;
+    select(section?.id || null);
+  }, [select]);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== "select") return;
+    const target = shadowHostRef.current?.shadowRoot?.elementFromPoint(event.clientX, event.clientY);
+    // Text takes precedence over section selection: once a section is selected,
+    // its visible copy behaves like a Notion block rather than a canvas target.
+    if (target?.closest("[data-inline-editor='true']")) return;
+    pointerStart.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== "select" || !pointerStart.current) return;
+    const start = pointerStart.current;
+    pointerStart.current = null;
+    const distance = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    if (distance < 8) {
+      selectFromPoint(event.clientX, event.clientY);
+      return;
+    }
+    const root = shadowHostRef.current?.shadowRoot;
+    const drag = { left: Math.min(start.x, event.clientX), top: Math.min(start.y, event.clientY), right: Math.max(start.x, event.clientX), bottom: Math.max(start.y, event.clientY) };
+    const match = bestIntersectingSection(drag, sections, (section) => root?.getElementById(section.id)?.getBoundingClientRect());
+    select(match?.id ?? null);
+  };
+
+  const updateSection = (sectionId: string, updater: (section: SectionNode) => SectionNode) => {
+    updateSite(activeSession.id, (site) => ({
+      ...site,
+      pages: site.pages.map((page, pageIndex) => pageIndex === 0 ? { ...page, sections: page.sections.map((section) => section.id === sectionId ? updater(section) : section) } : page),
+    }));
+  };
+
+  const updateSectionText = (sectionId: string, path: string, value: string) => {
+    const keys = path.split(".");
+    updateSection(sectionId, (section) => {
+      const content = structuredClone(section.content) as Record<string, unknown>;
+      let cursor: Record<string, unknown> | unknown[] = content;
+      keys.forEach((key, index) => {
+        const isFinal = index === keys.length - 1;
+        if (isFinal) {
+          if (Array.isArray(cursor)) cursor[Number(key)] = value;
+          else cursor[key] = value;
+          return;
+        }
+        cursor = Array.isArray(cursor) ? cursor[Number(key)] as Record<string, unknown> : cursor[key] as Record<string, unknown>;
+      });
+      return { ...section, content: content as SectionNode["content"] };
+    });
+  };
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -17,8 +119,42 @@ export function Builder() {
           <Thread />
         </div>
       </RuntimeProvider>
-      <div className="min-w-0 flex-1 overflow-auto bg-muted/30 p-4">
-        <SiteRenderer site={activeSession.site} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-4 py-2">
+          <Button
+            type="button"
+            variant={mode === "select" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setMode(mode === "select" ? "off" : "select")}
+          >
+            <MousePointer2 className="size-3.5" /> {mode === "select" ? "Selecting" : "Select section"}
+          </Button>
+          <span className="text-sm text-muted-foreground">Theme</span>
+          <ThemeSelector sessionId={activeSession.id} themeId={activeSession.site.theme.id} />
+        </div>
+        <div
+          ref={previewRef}
+          className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
+          onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onScroll={refreshSelectedRect}
+        >
+          <SiteRenderer
+            site={activeSession.site}
+            hostRef={shadowHostRef}
+            editingSectionId={mode === "select" ? selectedSectionId : null}
+            onTextChange={updateSectionText}
+          />
+          {mode === "select" && selectedSection && selectedRect && (
+            <SectionEditorOverlay
+              section={selectedSection}
+              rect={selectedRect}
+              onThemeChange={(patch) => updateSection(selectedSection.id, (section) => ({ ...section, theme: { ...section.theme, ...patch } }))}
+              onContentChange={(key, value) => updateSection(selectedSection.id, (section) => ({ ...section, content: { ...section.content, [key]: value } }))}
+              onAskAssistant={requestAssistantEdit}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

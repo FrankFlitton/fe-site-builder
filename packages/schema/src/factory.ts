@@ -1,5 +1,5 @@
-import type { SiteDocument, SiteNode, SitePage } from "./document";
-import { DEFAULT_THEME } from "./theme";
+import type { SectionNode, SiteDocument, SitePage } from "./document";
+import { createSiteTheme } from "./theme";
 
 export function createNodeId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -18,27 +18,12 @@ export function createEmptyPage(overrides: Partial<SitePage> = {}): SitePage {
 export function createEmptySite(id: string = createNodeId("site")): SiteDocument {
   return {
     id,
-    theme: { ...DEFAULT_THEME },
+    theme: createSiteTheme(),
     pages: [createEmptyPage()],
   };
 }
 
-/** Depth-first walk over a node and its descendants. */
-export function walkNodes(
-  nodes: SiteNode[],
-  visit: (node: SiteNode) => void,
-): void {
-  for (const node of nodes) {
-    visit(node);
-    if (node.children) walkNodes(node.children, visit);
-  }
-}
-
-/** Finds the first node matching `id` anywhere within a page's sections. */
-export function findNode(page: SitePage, id: string): SiteNode | undefined {
-  let found: SiteNode | undefined;
-  walkNodes(page.sections, (node) => {
-    if (node.id === id) found = node;
-  });
-  return found;
+/** Finds a top-level section by id — sections are the addressable/editable unit. */
+export function findSection(page: SitePage, id: string): SectionNode | undefined {
+  return page.sections.find((section) => section.id === id);
 }

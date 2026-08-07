@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 
 interface ShadowRootProps {
   children: ReactNode;
   styles?: string;
+  hostRef?: Ref<HTMLDivElement>;
 }
 
 /**
@@ -14,7 +15,7 @@ interface ShadowRootProps {
  * can never leak out and break the chat UI, and Tailwind's base layer
  * can never leak in and restyle generated markup.
  */
-export function ShadowRoot({ children, styles }: ShadowRootProps) {
+export function ShadowRoot({ children, styles, hostRef: externalHostRef }: ShadowRootProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLElement | null>(null);
 
@@ -36,7 +37,11 @@ export function ShadowRoot({ children, styles }: ShadowRootProps) {
 
   return (
     <div
-      ref={hostRef}
+      ref={(node) => {
+        hostRef.current = node;
+        if (typeof externalHostRef === "function") externalHostRef(node);
+        else if (externalHostRef) externalHostRef.current = node;
+      }}
       data-testid="shadow-preview-host"
       className="h-full w-full"
     >

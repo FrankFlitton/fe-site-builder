@@ -1,36 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { createEmptySite, findNode, walkNodes } from "./factory";
-import type { SiteNode } from "./document";
+import { createEmptySite, findSection } from "./factory";
+import type { SectionNode } from "./document";
 
 describe("createEmptySite", () => {
-  it("creates a site with one empty home page", () => {
+  it("creates a site with one empty home page and a default theme", () => {
     const site = createEmptySite("site-1");
     expect(site.id).toBe("site-1");
     expect(site.pages).toHaveLength(1);
     expect(site.pages[0]?.path).toBe("/");
     expect(site.pages[0]?.sections).toEqual([]);
+    expect(site.theme.id).toBe("modern-service");
   });
 });
 
-describe("walkNodes / findNode", () => {
-  const tree: SiteNode[] = [
-    {
-      id: "hero",
-      type: "section",
-      children: [{ id: "hero-heading", type: "heading" }],
-    },
-    { id: "footer", type: "section" },
+describe("findSection", () => {
+  const sections: SectionNode[] = [
+    { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Hi" } },
+    { id: "footer", kind: "footer", variant: "simple", content: { companyName: "Acme" } },
   ];
+  const page = { id: "p", path: "/", sections };
 
-  it("visits every descendant node", () => {
-    const seen: string[] = [];
-    walkNodes(tree, (node) => seen.push(node.id));
-    expect(seen).toEqual(["hero", "hero-heading", "footer"]);
+  it("finds a top-level section by id", () => {
+    expect(findSection(page, "hero")?.kind).toBe("hero");
   });
 
-  it("finds a nested node by id", () => {
-    const page = { id: "p", path: "/", sections: tree };
-    expect(findNode(page, "hero-heading")?.type).toBe("heading");
-    expect(findNode(page, "missing")).toBeUndefined();
+  it("returns undefined for an unknown id", () => {
+    expect(findSection(page, "missing")).toBeUndefined();
   });
 });

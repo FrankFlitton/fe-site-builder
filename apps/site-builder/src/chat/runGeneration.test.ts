@@ -1,0 +1,200 @@
+import { describe, expect, it, vi } from "vitest";
+import { runGeneration, type RunGenerationDeps } from "./runGeneration";
+import type { SectionNode } from "@fe-site-builder/schema";
+
+function section(id: string): SectionNode {
+  return { id, kind: "hero", variant: "centered-poster", content: { headline: id } };
+}
+
+/** A stream that yields whole stream-item JSON strings, one per chunk, optionally throwing once all of them are out. */
+function fakeStream(items: unknown[], andThenThrow = false) {
+  return (_signal: AbortSignal): AsyncIterable<string> => ({
+    async *[Symbol.asyncIterator]() {
+      for (const item of items) {
+        yield JSON.stringify(item);
+      }
+      if (andThenThrow) throw new Error("stream broke");
+    },
+  });
+}
+
+function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
+  deps: RunGenerationDeps;
+  applied: SectionNode[][];
+  statuses: string[];
+  finalMessages: { text: string; title?: string }[];
+  brandProfiles: unknown[];
+  currentSections: SectionNode[];
+} {
+  const applied: SectionNode[][] = [];
+  const statuses: string[] = [];
+  const finalMessages: { text: string; title?: string }[] = [];
+  const brandProfiles: unknown[] = [];
+  const currentSections: SectionNode[] = [];
+
+  const deps: RunGenerationDeps = {
+    streamChat: fakeStream([]),
+    getCurrentSections: () => [...currentSections],
+    applySections: (sections) => applied.push(sections),
+    applyBrand: (profile) => brandProfiles.push(profile),
+    setStatus: (text) => statuses.push(text),
+    setFinalMessage: (text, title) => finalMessages.push({ text, title }),
+    ...overrides,
+  };
+
+  return { deps, applied, statuses, finalMessages, brandProfiles, currentSections };
+}
+
+describe("runGeneration", () => {
+  it("applies sections as they stream and the final message once", async () => {
+    const { deps, applied, finalMessages } = makeDeps({
+      streamChat: fakeStream([
+        { type: "section", node: section("hero") },
+        { type: "section", node: section("footer") },
+        { type: "message", text: "Built it.", title: "My Site" },
+      ]),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(applied).toHaveLength(2);
+    expect(applied[applied.length - 1]!.map((s) => s.id)).toEqual(["hero", "footer"]);
+    expect(finalMessages).toEqual([{ text: "Built it.", title: "My Site" }]);
+  });
+
+  it("applies a brand item without treating it as page content", async () => {
+    const { deps, brandProfiles, finalMessages } = makeDeps({
+      streamChat: fakeStream([
+        { type: "brand", profile: { name: "Fresh Roast" } },
+        { type: "section", node: section("hero") },
+        { type: "message", text: "Built it." },
+      ]),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(brandProfiles).toEqual([{ name: "Fresh Roast" }]);
+    expect(finalMessages).toEqual([{ text: "Built it.", title: undefined }]);
+  });
+
+  it("falls back to a generic message when sections streamed but no closing message arrived", async () => {
+    const { deps, finalMessages } = makeDeps({
+      streamChat: fakeStream([{ type: "section", node: section("hero") }]),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(finalMessages).toEqual([
+      { text: "Updated the page (the model didn't send a closing summary).", title: undefined },
+    ]);
+  });
+
+  it("retries once when an attempt streams nothing at all, then succeeds", async () => {
+    const streamChat = vi
+      .fn()
+      .mockImplementationOnce(fakeStream([]))
+      .mockImplementationOnce(fakeStream([{ type: "message", text: "Built it on try 2." }]));
+    const { deps, statuses, finalMessages } = makeDeps({ streamChat });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(streamChat).toHaveBeenCalledTimes(2);
+    expect(statuses).toEqual(["That didn't come through cleanly — trying again…"]);
+    expect(finalMessages).toEqual([{ text: "Built it on try 2.", title: undefined }]);
+  });
+
+  it("throws after exhausting all attempts with nothing parsed", async () => {
+    const { deps } = makeDeps({ streamChat: fakeStream([]) });
+
+    await expect(runGeneration(new AbortController().signal, deps)).rejects.toThrow(
+      "Model response didn't contain any page content.",
+    );
+  });
+
+  // Regression test for the bug a review pass caught: a mid-stream error
+  // used to bypass the retry loop entirely AND the incremental section
+  // writes replaced the whole page, so a partial failure could delete
+  // sections from *before* this turn started, not just fail to add new
+  // ones.
+  it("does not lose pre-existing sections when an attempt errors partway through, and retries", async () => {
+    const streamChat = vi
+      .fn()
+      .mockImplementationOnce(fakeStream([{ type: "section", node: section("hero") }], true))
+      .mockImplementationOnce(
+        fakeStream([
+          { type: "section", node: section("hero") },
+          { type: "message", text: "Recovered." },
+        ]),
+      );
+    const { deps, applied, statuses, currentSections } = makeDeps({ streamChat });
+    currentSections.push(section("existing-footer"));
+
+    await runGeneration(new AbortController().signal, deps);
+
+    // The failing attempt's one successful section-apply must include the
+    // pre-existing section, not just the newly streamed one.
+    const firstApply = applied[0]!.map((s) => s.id);
+    expect(firstApply).toContain("existing-footer");
+    expect(firstApply).toContain("hero");
+    expect(streamChat).toHaveBeenCalledTimes(2);
+    expect(statuses).toEqual(["That didn't come through cleanly — trying again…"]);
+  });
+
+  it("re-throws the original error after the final attempt still fails mid-stream", async () => {
+    const { deps } = makeDeps({
+      streamChat: fakeStream([{ type: "section", node: section("hero") }], true),
+    });
+
+    await expect(runGeneration(new AbortController().signal, deps)).rejects.toThrow(
+      "stream broke",
+    );
+  });
+
+  it("propagates AbortError immediately without retrying", async () => {
+    const streamChat = vi.fn().mockImplementation((_signal: AbortSignal) => ({
+      async *[Symbol.asyncIterator]() {
+        throw new DOMException("aborted", "AbortError");
+      },
+    }));
+    const { deps, statuses } = makeDeps({ streamChat });
+
+    await expect(runGeneration(new AbortController().signal, deps)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(streamChat).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual([]);
+  });
+
+  it("replaces an existing section by id instead of duplicating it", async () => {
+    const { deps, applied, currentSections } = makeDeps({
+      streamChat: fakeStream([
+        { type: "section", node: { ...section("hero"), content: { headline: "v2" } } },
+      ]),
+    });
+    currentSections.push(section("hero"));
+
+    await runGeneration(new AbortController().signal, deps);
+
+    const last = applied[applied.length - 1]!;
+    expect(last).toHaveLength(1);
+    expect(last[0]!.content.headline).toBe("v2");
+  });
+
+  it("enforces a scoped edit even when the model returns other sections", async () => {
+    const { deps, applied, currentSections } = makeDeps({
+      allowedSectionId: "hero",
+      streamChat: fakeStream([
+        { type: "section", node: { ...section("footer"), content: { headline: "changed" } } },
+        { type: "section", node: { ...section("hero"), content: { headline: "hero v2" } } },
+        { type: "message", text: "Updated the hero." },
+      ]),
+    });
+    currentSections.push(section("hero"), section("footer"));
+
+    await runGeneration(new AbortController().signal, deps);
+
+    const last = applied[applied.length - 1]!;
+    expect(last.find((item) => item.id === "hero")?.content.headline).toBe("hero v2");
+    expect(last.find((item) => item.id === "footer")?.content.headline).toBe("footer");
+  });
+});

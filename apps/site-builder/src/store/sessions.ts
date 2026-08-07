@@ -177,7 +177,11 @@ export const useSessionsStore = create<SessionsState>()(
     {
       name: "fe-site-builder.sessions",
       storage: createJSONStorage(() => localStorage),
-      version: 1,
+      // v2: SiteNode/type/props/children -> SectionNode/kind/variant/content,
+      // and ThemeOverride -> the semantic SiteTheme (theme.color etc.). Older
+      // persisted documents don't match either shape, so a version bump with
+      // no migrate function discards them rather than crashing the renderer.
+      version: 2,
     },
   ),
 );

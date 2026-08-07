@@ -23,6 +23,9 @@ import {
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useSelectionStore } from "@/store/selectionStore";
+import { useSessionsStore } from "@/store/sessions";
+import { sectionLabel } from "@/editor/selection";
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -37,6 +40,7 @@ import {
   ThreadPrimitive,
   type ToolCallMessagePartComponent,
   useAuiState,
+  unstable_useComposerInput,
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
@@ -58,6 +62,7 @@ import {
   type ComponentType,
   type FC,
   type PropsWithChildren,
+  useEffect,
 } from "react";
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
@@ -226,13 +231,25 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC = () => {
+  const targetId = useSelectionStore((state) => state.pendingAssistantTargetId);
+  const activeSession = useSessionsStore((state) =>
+    state.activeSessionId ? state.sessions[state.activeSessionId] : undefined,
+  );
+  const target = activeSession?.site.pages[0]?.sections.find((section) => section.id === targetId);
+
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+      <ComposerSelectionFocus targetLabel={target ? sectionLabel(target) : undefined} />
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
           data-slot="aui_composer-shell"
           className="border-border/60 data-[dragging=true]:border-ring focus-within:border-border dark:border-muted-foreground/15 dark:focus-within:border-muted-foreground/30 flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
         >
+          {target && (
+            <div className="flex items-center gap-1 self-start rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+              Editing: {sectionLabel(target)}
+            </div>
+          )}
           <ComposerAttachments />
           <ComposerPrimitive.Input
             placeholder="Send a message..."
@@ -247,6 +264,21 @@ const Composer: FC = () => {
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
   );
+};
+
+/** Focuses the existing assistant-ui composer after the preview overlay hands off. */
+const ComposerSelectionFocus: FC<{ targetLabel?: string }> = ({ targetLabel }) => {
+  const { setText, value } = unstable_useComposerInput();
+
+  useEffect(() => {
+    if (!targetLabel) return;
+    if (!value) setText("");
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
+    });
+  }, [targetLabel, setText, value]);
+
+  return null;
 };
 
 const ComposerAction: FC = () => {

@@ -9,6 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "colord": "^2.9.3"
+  },
   "devDependencies": {
     "typescript": "~6.0.2",
     "vitest": "^4.1.10"
