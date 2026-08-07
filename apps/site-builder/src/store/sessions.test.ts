@@ -60,6 +60,29 @@ describe("useSessionsStore", () => {
     expect(messages[1]?.content).toBe("hello");
   });
 
+  it("records and completes generation activity on its owning assistant message", () => {
+    const id = useSessionsStore.getState().createSession();
+    const message = useSessionsStore.getState().addMessage(id, { role: "assistant", content: "Thinking…" });
+
+    useSessionsStore.getState().appendGenerationEvent(id, message.id, {
+      type: "status",
+      status: "running",
+      label: "Thinking through the request",
+    });
+    useSessionsStore.getState().appendGenerationEvent(id, message.id, {
+      type: "section",
+      status: "complete",
+      label: "Added hero section",
+      detail: "centered-poster",
+    });
+    useSessionsStore.getState().finishGeneration(id, message.id, "complete", "Response ready");
+
+    expect(useSessionsStore.getState().sessions[id]?.messages[0]?.generationEvents).toMatchObject([
+      { type: "status", status: "complete", label: "Response ready" },
+      { type: "section", status: "complete", label: "Added hero section" },
+    ]);
+  });
+
   it("deletes a session and falls back active id to another session", () => {
     const idA = useSessionsStore.getState().createSession("A");
     const idB = useSessionsStore.getState().createSession("B");

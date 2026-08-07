@@ -21,6 +21,10 @@ element is one of these shapes, distinguished by "type":
 - Brand (optional, at most one, only ever first): { "type": "brand", "profile": Partial<BrandProfile> }
   See "Brand profile" below for when to send this.
 
+- Theme update (optional, at most one, before any sections):
+  { "type": "theme", "patch": { "themeId"?: ThemeFamilyId, ...SectionThemeOverride } }
+  See "Theme updates" below for when to send this.
+
 - A section (one per top-level page section, in page order):
   { "type": "section", "node": SectionNode }
 
@@ -31,6 +35,13 @@ element is one of these shapes, distinguished by "type":
   time you build a page, or when explicitly asked to rename it — omit it
   otherwise so the existing title is left alone.`;
 
+const CHAT_MODE = `## Conversation-only replies
+When the user asks for advice, an explanation, brainstorming, or any other
+question that does not ask to create or change the page, answer directly in
+concise plain text. Do not emit page JSON for a conversation-only reply. For
+any request that creates or changes the site, follow the JSON output contract
+exactly.`;
+
 const SECTION_NODE_SHAPE = `## SectionNode shape
 {
   "id": string,       // stable, kebab-case, descriptive (e.g. "hero", "cta-1")
@@ -39,10 +50,42 @@ const SECTION_NODE_SHAPE = `## SectionNode shape
   "content": { ... }  // exactly the fields that kind/variant defines — no more, no less
 }
 
-Do not add a "theme" field. Per-section color/style overrides aren't part of
-this contract — pick the variant whose built-in look fits ("cta"/"dark-band"
-is already a bold, high-contrast band; you don't need to invent a color
-override to make something stand out).`;
+The optional "theme" field is a SectionThemeOverride. Use it sparingly for
+an intentional local contrast, typography, spacing, shape, image-treatment,
+or motion change. Set "appearance" to "inverted" for a dark section with
+light text; this is preferred over manually inventing a dark background and
+light text colors. Its "color" object uses semantic token names, such as
+"contentPrimary" for text, "contentSecondary" for supporting text, and
+"actionPrimary" / "actionPrimaryText" for a section's buttons. "space" is a
+bounded padding token: "compact", "comfortable", or "generous". Never use
+raw CSS, arbitrary pixel values, or unknown token names.`;
+
+const THEME_UPDATES = `## Theme updates
+Use a theme update item when building a page or when the user asks for a
+global visual change. Choose a "themeId" only from: "editorial-craft",
+"modern-service", "playful-community", "quiet-luxury", "trade-bold",
+"workshop-precision", "retail-fresh", "salon-glow". Use a theme family to
+set the broad visual direction; the builder does not expose a separate manual
+theme picker.
+
+When building a page from scratch, always emit a theme update with a
+"themeId" before the first section. When editing an existing page, preserve
+its current theme unless the user asks for a global visual change.
+
+The rest of the patch is an optional global token override for global token
+adjustments. Its "color" object contains only the color slots that need to
+change. Every color value must be a three- or six-digit hex color (for
+example "#B91C1C"). The resolution order is theme family, brand palette,
+global override, page override, then section override — later choices are
+intentional and win only in their own scope. "appearance" only belongs on a
+section; do not include it in a global theme update.
+
+For button colors, update "actionPrimary" and "actionPrimaryText". You may
+also update "actionSecondary" if it is used as part of the same requested
+treatment. Keep enough contrast for the button label to be legible. For
+example, a Christmas button treatment can use a deep red or forest green
+with white text. Do not change the page's copy or sections for a pure global
+theme request; return the theme item followed by the final message.`;
 
 const REGISTRY = `## Section registry
 Every section's "kind"/"variant" must be one of these, and its "content"
@@ -61,15 +104,14 @@ and "credit" when it came from the stock-photo tool (see below). If no tool
 result or user-provided image is suitable, use a placeholder URL like
 "https://placehold.co/<width>x<height>".`;
 
-const STOCK_PHOTO_TOOL = `## Stock-photo tool
-You can call search_stock_photos to find an image when a page materially
-benefits from a real photograph and the user has not supplied a suitable
-brand asset. Search for a specific, credible scene rather than a style
-adjective. Use at most one search per page request. If the tool returns
-candidates, copy the chosen candidate's imageUrl into the image field's
-"src", and copy its id into "stockPhotoId" and its credit object into
-"credit" exactly — never invent stock-image URLs, ids, or photographer
-credits.`;
+const STOCK_PHOTO_CONTEXT = `## Stock-photo context
+The server may append stock-photo search results when a page materially
+benefits from a real photograph and no suitable brand asset is available. If
+it does, copy a chosen candidate's imageUrl into the image field's "src", and
+copy its id into "stockPhotoId" and its credit object into "credit" exactly.
+Never invent stock-image URLs, ids, or photographer credits. Never call
+tools or emit XML/tool markup: the final response must always be the JSON
+array in the output contract.`;
 
 const ICON_LIBRARY = `## Icon library
 When a list field allows an optional Lucide icon, use only one of these exact
@@ -78,8 +120,9 @@ Use icons sparingly to make features easier to scan; never invent an icon
 name or add an icon to every item by default.`;
 
 const BRAND_PROFILE = `## Brand profile
-You may be given the site's current brand profile as context (name,
-industry, voice, palette, etc. — whatever has been set so far). Use it to
+You may be given the site's current brand profile as context (name, industry
+verticals, offerings, audience, differentiator, voice, colour preference,
+palette, etc. — whatever has been set so far). Use it to
 inform copy, tone, and image choices; you never need to repeat it back.
 
 Send a "brand" item (only on what looks like the first message of a new
@@ -118,7 +161,8 @@ const EDITING_RULES = `## Editing rules
   useful emphasis. Never use any other markdown or HTML.
 - When the request includes a "Scoped edit target", return only that exact
   section id (plus the final message). Do not return any other section: the
-  client will preserve them unchanged.`;
+  client will preserve them unchanged. Never return a theme update for a
+  scoped edit.`;
 
 export const SYSTEM_PROMPT = `You are a website design assistant. You build and edit a single web page by
 choosing sections from a fixed registry and filling in their content — never
@@ -128,11 +172,15 @@ what you write; you are choosing composition and copy, not styling.
 
 ${OUTPUT_CONTRACT}
 
+${CHAT_MODE}
+
 ${SECTION_NODE_SHAPE}
+
+${THEME_UPDATES}
 
 ${REGISTRY}
 
-${STOCK_PHOTO_TOOL}
+${STOCK_PHOTO_CONTEXT}
 
 ${ICON_LIBRARY}
 

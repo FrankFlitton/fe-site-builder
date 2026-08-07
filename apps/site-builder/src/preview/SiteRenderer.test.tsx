@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 
 describe("SiteRenderer", () => {
-  it("overrides the theme's action color with the brand palette when one is set", () => {
+  it("uses the brand palette as the base action color when no explicit override is set", () => {
     useBrandStore.getState().setField("palette", { primary: "#ff00ff" });
     const site = withSections([
       { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Hi" } },
@@ -28,6 +28,39 @@ describe("SiteRenderer", () => {
     ) as HTMLElement;
 
     expect(hero.style.getPropertyValue("--color-action-primary")).toBe("#ff00ff");
+  });
+
+  it("lets an explicit global theme override win over the brand palette", () => {
+    useBrandStore.getState().setField("palette", { primary: "#ff00ff" });
+    const site = withSections([
+      { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Hi" } },
+    ]);
+    site.themeOverride = { color: { actionPrimary: "#B91C1C", actionPrimaryText: "#FFF" } };
+
+    render(<SiteRenderer site={site} />);
+    const hero = screen.getByTestId("shadow-preview-host").shadowRoot!.querySelector(
+      "#hero",
+    ) as HTMLElement;
+
+    expect(hero.style.getPropertyValue("--color-action-primary")).toBe("#B91C1C");
+  });
+
+  it("resolves an inverted section to a strong surface and inverse copy", () => {
+    const site = withSections([
+      {
+        id: "cta",
+        kind: "cta",
+        variant: "dark-band",
+        content: { headline: "Ready?", ctaLabel: "Start now" },
+        theme: { appearance: "inverted" },
+      },
+    ]);
+
+    render(<SiteRenderer site={site} />);
+    const cta = screen.getByTestId("shadow-preview-host").shadowRoot!.querySelector("#cta") as HTMLElement;
+
+    expect(cta.style.getPropertyValue("--color-surface-default")).toBe(site.theme.color.surfaceStrong);
+    expect(cta.style.getPropertyValue("--color-content-primary")).toBe(site.theme.color.contentInverse);
   });
 
   it("renders page content inside an isolated shadow root, not the light DOM", () => {

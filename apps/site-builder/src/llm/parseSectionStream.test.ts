@@ -101,6 +101,20 @@ describe("extractNextStreamItem", () => {
     expect(result?.item.type).toBe("brand");
   });
 
+  it("accepts expanded onboarding profile fields", () => {
+    const result = extractNextStreamItem(JSON.stringify({
+      type: "brand",
+      profile: {
+        industryVerticals: ["coffee", "hospitality"],
+        offerings: "coffee subscriptions",
+        differentiator: "direct-trade roasting",
+        colorPreference: "forest green",
+        styleSignals: ["editorial", "warm"],
+      },
+    }));
+    expect(result?.item.type).toBe("brand");
+  });
+
   it("returns null when no complete object is present yet", () => {
     expect(extractNextStreamItem('{"type":"secti')).toBeNull();
   });

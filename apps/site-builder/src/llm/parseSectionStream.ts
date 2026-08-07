@@ -1,9 +1,31 @@
-import { isSectionNode, type BrandProfile, type SectionNode } from "@fe-site-builder/schema";
+import {
+  isSectionNode,
+  type BrandProfile,
+  type SectionNode,
+  type SectionThemeOverride,
+  type ThemeFamilyId,
+  isSectionThemeOverride,
+  isThemeFamilyId,
+} from "@fe-site-builder/schema";
+
+/** A safe, global theme update emitted by the model. */
+export type ThemePatch = Omit<SectionThemeOverride, "appearance"> & { themeId?: ThemeFamilyId };
 
 export type StreamItem =
   | { type: "brand"; profile: Partial<BrandProfile> }
+  | { type: "theme"; patch: ThemePatch }
   | { type: "section"; node: SectionNode }
   | { type: "message"; text: string; title?: string };
+
+function isThemePatch(value: unknown): value is ThemePatch {
+  if (typeof value !== "object" || value === null) return false;
+  const patch = value as Record<string, unknown>;
+  const { themeId, appearance, ...override } = patch;
+  return Object.keys(patch).length > 0
+    && (themeId === undefined || isThemeFamilyId(themeId))
+    && appearance === undefined
+    && isSectionThemeOverride(override);
+}
 
 function isPartialBrandProfile(value: unknown): value is Partial<BrandProfile> {
   if (typeof value !== "object" || value === null) return false;
@@ -11,12 +33,16 @@ function isPartialBrandProfile(value: unknown): value is Partial<BrandProfile> {
   const optionalString = (key: string) => obj[key] === undefined || typeof obj[key] === "string";
   if (!optionalString("name")) return false;
   if (!optionalString("industry")) return false;
+  if (!optionalString("offerings")) return false;
   if (!optionalString("audience")) return false;
   if (!optionalString("positioning")) return false;
+  if (!optionalString("differentiator")) return false;
   if (!optionalString("voice")) return false;
   if (!optionalString("desiredAction")) return false;
-  if (obj.styleSignals !== undefined) {
-    if (!Array.isArray(obj.styleSignals) || !obj.styleSignals.every((s) => typeof s === "string")) {
+  if (!optionalString("colorPreference")) return false;
+  if (!optionalString("logo")) return false;
+  for (const key of ["industryVerticals", "styleSignals", "constraints"]) {
+    if (obj[key] !== undefined && (!Array.isArray(obj[key]) || !obj[key].every((s) => typeof s === "string"))) {
       return false;
     }
   }
@@ -24,6 +50,9 @@ function isPartialBrandProfile(value: unknown): value is Partial<BrandProfile> {
     if (typeof obj.palette !== "object" || obj.palette === null) return false;
     const palette = obj.palette as Record<string, unknown>;
     if (typeof palette.primary !== "string") return false;
+    if (palette.secondary !== undefined && typeof palette.secondary !== "string") return false;
+    if (palette.accent !== undefined && typeof palette.accent !== "string") return false;
+    if (palette.neutralHint !== undefined && !["warm", "cool", "neutral"].includes(palette.neutralHint as string)) return false;
   }
   return true;
 }
@@ -32,6 +61,7 @@ function isStreamItem(value: unknown): value is StreamItem {
   if (typeof value !== "object" || value === null) return false;
   const obj = value as Record<string, unknown>;
   if (obj.type === "brand") return isPartialBrandProfile(obj.profile);
+  if (obj.type === "theme") return isThemePatch(obj.patch);
   if (obj.type === "section") return isSectionNode(obj.node);
   if (obj.type === "message") {
     if (typeof obj.text !== "string") return false;

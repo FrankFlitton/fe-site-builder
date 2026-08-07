@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { runGeneration, type RunGenerationDeps } from "./runGeneration";
 import type { SectionNode } from "@fe-site-builder/schema";
+import type { ThemePatch } from "@/llm/parseSectionStream";
+import type { GenerationEventInput } from "@/chat/generationEvents";
 
 function section(id: string): SectionNode {
   return { id, kind: "hero", variant: "centered-poster", content: { headline: id } };
@@ -24,12 +26,16 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
   statuses: string[];
   finalMessages: { text: string; title?: string }[];
   brandProfiles: unknown[];
+  themePatches: ThemePatch[];
+  activity: GenerationEventInput[];
   currentSections: SectionNode[];
 } {
   const applied: SectionNode[][] = [];
   const statuses: string[] = [];
   const finalMessages: { text: string; title?: string }[] = [];
   const brandProfiles: unknown[] = [];
+  const themePatches: ThemePatch[] = [];
+  const activity: GenerationEventInput[] = [];
   const currentSections: SectionNode[] = [];
 
   const deps: RunGenerationDeps = {
@@ -37,20 +43,25 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
     getCurrentSections: () => [...currentSections],
     applySections: (sections) => applied.push(sections),
     applyBrand: (profile) => brandProfiles.push(profile),
+    applyTheme: (patch) => themePatches.push(patch),
+    onActivity: (event) => activity.push(event),
     setStatus: (text) => statuses.push(text),
     setFinalMessage: (text, title) => finalMessages.push({ text, title }),
     ...overrides,
   };
 
-  return { deps, applied, statuses, finalMessages, brandProfiles, currentSections };
+  return { deps, applied, statuses, finalMessages, brandProfiles, themePatches, activity, currentSections };
 }
 
 describe("runGeneration", () => {
   it("applies sections as they stream and the final message once", async () => {
-    const { deps, applied, finalMessages } = makeDeps({
+    const { deps, applied, finalMessages, activity } = makeDeps({
       streamChat: fakeStream([
         { type: "section", node: section("hero") },
-        { type: "section", node: section("footer") },
+        {
+          type: "section",
+          node: { id: "footer", kind: "footer", variant: "simple", content: { companyName: "Acme" } },
+        },
         { type: "message", text: "Built it.", title: "My Site" },
       ]),
     });
@@ -60,6 +71,26 @@ describe("runGeneration", () => {
     expect(applied).toHaveLength(2);
     expect(applied[applied.length - 1]!.map((s) => s.id)).toEqual(["hero", "footer"]);
     expect(finalMessages).toEqual([{ text: "Built it.", title: "My Site" }]);
+    expect(activity).toEqual([
+      { type: "section", status: "complete", label: "Added hero section", detail: "centered-poster" },
+      { type: "section", status: "complete", label: "Added footer section", detail: "simple" },
+    ]);
+  });
+
+  it("does not mistake the closing delimiter of a JSON array for a chat reply", async () => {
+    const { deps, finalMessages } = makeDeps({
+      streamChat: () => ({
+        async *[Symbol.asyncIterator]() {
+          yield JSON.stringify([
+            { type: "message", text: "Built it." },
+          ]);
+        },
+      }),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(finalMessages).toEqual([{ text: "Built it.", title: undefined }]);
   });
 
   it("applies a brand item without treating it as page content", async () => {
@@ -77,6 +108,27 @@ describe("runGeneration", () => {
     expect(finalMessages).toEqual([{ text: "Built it.", title: undefined }]);
   });
 
+  it("applies a theme-only update without requiring the model to repeat sections", async () => {
+    const { deps, themePatches, finalMessages } = makeDeps({
+      streamChat: fakeStream([
+        {
+          type: "theme",
+          patch: { color: { actionPrimary: "#B91C1C", actionPrimaryText: "#FFFFFF" } },
+        },
+        { type: "message", text: "Updated the buttons with a Christmas red." },
+      ]),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(themePatches).toEqual([
+      { color: { actionPrimary: "#B91C1C", actionPrimaryText: "#FFFFFF" } },
+    ]);
+    expect(finalMessages).toEqual([
+      { text: "Updated the buttons with a Christmas red.", title: undefined },
+    ]);
+  });
+
   it("falls back to a generic message when sections streamed but no closing message arrived", async () => {
     const { deps, finalMessages } = makeDeps({
       streamChat: fakeStream([{ type: "section", node: section("hero") }]),
@@ -87,6 +139,34 @@ describe("runGeneration", () => {
     expect(finalMessages).toEqual([
       { text: "Updated the page (the model didn't send a closing summary).", title: undefined },
     ]);
+  });
+
+  it("renders a non-JSON completion as a chat-only reply", async () => {
+    const { deps, applied, finalMessages } = makeDeps({
+      streamChat: () => ({
+        async *[Symbol.asyncIterator]() {
+          yield "A strong hero headline is specific, outcome-led, and easy to scan.";
+        },
+      }),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(applied).toEqual([]);
+    expect(finalMessages).toEqual([
+      {
+        text: "A strong hero headline is specific, outcome-led, and easy to scan.",
+        title: undefined,
+      },
+    ]);
+  });
+
+  it("does not treat malformed structured output as a chat reply", async () => {
+    const { deps } = makeDeps({ streamChat: fakeStream(["{not valid JSON"]) });
+
+    await expect(runGeneration(new AbortController().signal, deps)).rejects.toThrow(
+      "Model response didn't contain any page content.",
+    );
   });
 
   it("retries once when an attempt streams nothing at all, then succeeds", async () => {

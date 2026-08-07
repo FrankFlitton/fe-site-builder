@@ -13,7 +13,13 @@ import { useSelectionStore } from "@/store/selectionStore";
 import { streamChat, type ChatMessageInput } from "@/llm/client";
 import { SYSTEM_PROMPT } from "@/llm/systemPrompt";
 import { runGeneration } from "@/chat/runGeneration";
-import { isBrandCapsuleMeaningful, toBrandCapsule } from "@fe-site-builder/schema";
+import { useMarketingBriefStore } from "@/store/marketingBriefStore";
+import {
+  createSiteTheme,
+  isBrandCapsuleMeaningful,
+  mergeThemeOverrides,
+  toBrandCapsule,
+} from "@fe-site-builder/schema";
 
 const convertMessage = (message: ChatMessage): ThreadMessageLike => ({
   id: message.id,
@@ -33,9 +39,12 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     sessionId ? (state.sessions[sessionId]?.messages ?? []) : [],
   );
   const addMessage = useSessionsStore((state) => state.addMessage);
+  const setMessages = useSessionsStore((state) => state.setMessages);
   const updateMessageContent = useSessionsStore(
     (state) => state.updateMessageContent,
   );
+  const appendGenerationEvent = useSessionsStore((state) => state.appendGenerationEvent);
+  const finishGeneration = useSessionsStore((state) => state.finishGeneration);
   const updateSite = useSessionsStore((state) => state.updateSite);
   const renameSession = useSessionsStore((state) => state.renameSession);
   const modelId = useModelStore((state) => state.selectedModelId);
@@ -48,37 +57,28 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         : undefined,
     [],
   );
-  const onNew = useCallback(
-    async (message: AppendMessage) => {
+  const runPrompt = useCallback(
+    async (input: string, history: ChatMessageInput[], targetSectionId?: string) => {
       if (!sessionId) return;
-      if (message.content[0]?.type !== "text") {
-        throw new Error("Only text messages are supported right now");
-      }
-      const input = message.content[0].text;
-      const targetSectionId = useSelectionStore.getState().consumeAssistantTarget();
+      const siteBefore = structuredClone(useSessionsStore.getState().sessions[sessionId]?.site);
+      if (!siteBefore) return;
       const targetSection = targetSectionId
-        ? useSessionsStore.getState().sessions[sessionId]?.site.pages[0]?.sections.find((section) => section.id === targetSectionId)
+        ? siteBefore.pages[0]?.sections.find((section) => section.id === targetSectionId)
         : undefined;
-
-      // Snapshot conversation before adding this turn, so the model gets
-      // clean history (no raw JSON blobs) — page state is re-read fresh
-      // per attempt inside runGeneration, not snapshotted here.
-      const priorSession = useSessionsStore.getState().sessions[sessionId]!;
-      const history: ChatMessageInput[] = priorSession.messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
-
       const brandCapsule = toBrandCapsule(useBrandStore.getState().profile);
       const brandContext = isBrandCapsuleMeaningful(brandCapsule)
         ? `\n\nBrand profile (JSON):\n${JSON.stringify(brandCapsule)}`
         : "";
-
-      addMessage(sessionId, { role: "user", content: input });
-
       const assistantMessage = addMessage(sessionId, {
         role: "assistant",
         content: INITIAL_STATUS,
+        siteBefore,
+        targetSectionId: targetSection?.id,
+      });
+      appendGenerationEvent(sessionId, assistantMessage.id, {
+        type: "status",
+        status: "running",
+        label: "Thinking through the request",
       });
 
       const controller = new AbortController();
@@ -88,22 +88,19 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       try {
         await runGeneration(controller.signal, {
           streamChat: (signal) => {
-            const currentSections =
-              useSessionsStore.getState().sessions[sessionId]?.site.pages[0]?.sections ?? [];
+            const currentSite = useSessionsStore.getState().sessions[sessionId]?.site;
+            const currentSections = currentSite?.pages[0]?.sections ?? [];
             const scopedContext = targetSection
               ? `\n\nScoped edit target (JSON):\n${JSON.stringify(targetSection)}\n\nThis is a scoped edit. Return ONLY this section with the same id (${targetSection.id}) if it changes. Do not return, add, remove, or modify any other section.`
               : "";
-            const requestMessages: ChatMessageInput[] = [
+            return streamChat(modelId, [
               { role: "system", content: SYSTEM_PROMPT },
               ...history,
               {
                 role: "user",
-                content: `Current page sections (JSON):\n${JSON.stringify(
-                  currentSections,
-                )}${brandContext}${scopedContext}\n\nInstruction: ${input}`,
+                content: `Current page theme (JSON):\n${JSON.stringify(currentSite?.theme)}\n\nCurrent page sections (JSON):\n${JSON.stringify(currentSections)}${brandContext}${scopedContext}\n\nInstruction: ${input}`,
               },
-            ];
-            return streamChat(modelId, requestMessages, signal);
+            ], signal);
           },
           getCurrentSections: () =>
             useSessionsStore.getState().sessions[sessionId]?.site.pages[0]?.sections ?? [],
@@ -116,10 +113,25 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             }));
           },
           applyBrand: (profile) => useBrandStore.getState().fillMissing(profile),
+          onActivity: (event) => appendGenerationEvent(sessionId, assistantMessage.id, event),
+          applyTheme: (patch) => {
+            updateSite(sessionId, (site) => {
+              const { themeId, ...override } = patch;
+              return {
+                ...site,
+                theme: themeId ? createSiteTheme(themeId) : site.theme,
+                themeOverride: mergeThemeOverrides(
+                  themeId ? undefined : site.themeOverride,
+                  override,
+                ),
+              };
+            });
+          },
           allowedSectionId: targetSection?.id,
           setStatus: (text) => updateMessageContent(sessionId, assistantMessage.id, text),
           setFinalMessage: (text, title) => {
             updateMessageContent(sessionId, assistantMessage.id, text);
+            finishGeneration(sessionId, assistantMessage.id, "complete", "Response ready");
             if (title) renameSession(sessionId, title);
           },
         });
@@ -132,6 +144,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
               error instanceof Error ? error.message : "unknown error"
             }`,
           );
+          finishGeneration(sessionId, assistantMessage.id, "error", "Generation failed");
+        } else {
+          finishGeneration(sessionId, assistantMessage.id, "error", "Generation cancelled");
         }
       } finally {
         setIsRunning(false);
@@ -142,10 +157,64 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       sessionId,
       addMessage,
       updateMessageContent,
+      appendGenerationEvent,
+      finishGeneration,
       updateSite,
       renameSession,
       modelId,
     ],
+  );
+
+  const onNew = useCallback(
+    async (message: AppendMessage) => {
+      if (!sessionId) return;
+      if (message.content[0]?.type !== "text") {
+        throw new Error("Only text messages are supported right now");
+      }
+      const input = message.content[0].text;
+      const session = useSessionsStore.getState().sessions[sessionId];
+      if (!session) return;
+
+      let historyMessages = session.messages;
+      let targetSectionId = useSelectionStore.getState().consumeAssistantTarget() ?? undefined;
+      if (message.sourceId) {
+        const sourceIndex = session.messages.findIndex((item) => item.id === message.sourceId);
+        const source = session.messages[sourceIndex];
+        if (sourceIndex === -1 || source?.role !== "user") return;
+        const generated = session.messages.slice(sourceIndex + 1).find((item) => item.role === "assistant");
+        if (generated?.siteBefore) updateSite(sessionId, () => structuredClone(generated.siteBefore!));
+        historyMessages = session.messages.slice(0, sourceIndex);
+        targetSectionId = generated?.targetSectionId;
+        setMessages(sessionId, historyMessages);
+      }
+
+      const history: ChatMessageInput[] = historyMessages.map((item) => ({
+        role: item.role,
+        content: item.content,
+      }));
+      addMessage(sessionId, { role: "user", content: input });
+      useMarketingBriefStore.getState().clearBrief();
+      await runPrompt(input, history, targetSectionId);
+    },
+    [sessionId, addMessage, setMessages, updateSite, runPrompt],
+  );
+
+  const onReload = useCallback(
+    async (parentId: string | null) => {
+      if (!sessionId || !parentId) return;
+      const message = useSessionsStore.getState().sessions[sessionId]?.messages.find((item) => item.id === parentId);
+      if (!message || message.role !== "user") return;
+      await onNew({
+        role: "user",
+        content: [{ type: "text", text: message.content }],
+        parentId: null,
+        sourceId: message.id,
+        runConfig: undefined,
+        createdAt: new Date(),
+        metadata: { custom: {} },
+      });
+    },
+    [sessionId, onNew],
   );
 
   const onCancel = useCallback(async () => {
@@ -157,6 +226,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     messages,
     convertMessage,
     onNew,
+    onEdit: onNew,
+    onReload,
     onCancel,
     adapters: dictationAdapter ? { dictation: dictationAdapter } : undefined,
   });

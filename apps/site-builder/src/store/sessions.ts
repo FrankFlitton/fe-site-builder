@@ -5,12 +5,23 @@ import {
   createNodeId,
   type SiteDocument,
 } from "@fe-site-builder/schema";
+import type {
+  GenerationEvent,
+  GenerationEventInput,
+  GenerationEventStatus,
+} from "@/chat/generationEvents";
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
   createdAt: number;
+  /** Page state immediately before this assistant generation began. */
+  siteBefore?: SiteDocument;
+  /** Retains a scoped section target so an edit/retry keeps the same scope. */
+  targetSectionId?: string;
+  /** Streaming work applied during this assistant response. */
+  generationEvents?: GenerationEvent[];
 }
 
 export interface Session {
@@ -31,13 +42,24 @@ interface SessionsState {
   renameSession: (id: string, title: string) => void;
   addMessage: (
     sessionId: string,
-    message: Pick<ChatMessage, "role" | "content">,
+    message: Pick<ChatMessage, "role" | "content" | "siteBefore" | "targetSectionId">,
   ) => ChatMessage;
   setMessages: (sessionId: string, messages: ChatMessage[]) => void;
   updateMessageContent: (
     sessionId: string,
     messageId: string,
     content: string,
+  ) => void;
+  appendGenerationEvent: (
+    sessionId: string,
+    messageId: string,
+    event: GenerationEventInput,
+  ) => void;
+  finishGeneration: (
+    sessionId: string,
+    messageId: string,
+    status: Exclude<GenerationEventStatus, "running">,
+    label?: string,
   ) => void;
   updateSite: (
     sessionId: string,
@@ -149,6 +171,63 @@ export const useSessionsStore = create<SessionsState>()(
                 ...session,
                 messages: session.messages.map((message) =>
                   message.id === messageId ? { ...message, content } : message,
+                ),
+                updatedAt: Date.now(),
+              },
+            },
+          };
+        });
+      },
+
+      appendGenerationEvent: (sessionId, messageId, event) => {
+        const generationEvent: GenerationEvent = {
+          id: createNodeId("generation"),
+          createdAt: Date.now(),
+          ...event,
+        };
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map((message) =>
+                  message.id === messageId
+                    ? {
+                        ...message,
+                        generationEvents: [...(message.generationEvents ?? []), generationEvent],
+                      }
+                    : message,
+                ),
+                updatedAt: Date.now(),
+              },
+            },
+          };
+        });
+      },
+
+      finishGeneration: (sessionId, messageId, status, label) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map((message) =>
+                  message.id === messageId
+                    ? {
+                        ...message,
+                        generationEvents: message.generationEvents?.map((event) =>
+                          event.type === "status" && event.status === "running"
+                            ? { ...event, status, label: label ?? event.label }
+                            : event,
+                        ),
+                      }
+                    : message,
                 ),
                 updatedAt: Date.now(),
               },

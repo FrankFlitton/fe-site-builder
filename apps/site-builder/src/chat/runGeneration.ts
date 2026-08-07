@@ -1,5 +1,6 @@
 import type { BrandProfile, SectionNode } from "@fe-site-builder/schema";
-import { extractNextStreamItem } from "@/llm/parseSectionStream";
+import { extractNextStreamItem, type ThemePatch } from "@/llm/parseSectionStream";
+import type { GenerationEventInput } from "@/chat/generationEvents";
 
 export interface RunGenerationDeps {
   streamChat: (signal: AbortSignal) => AsyncIterable<string>;
@@ -7,6 +8,9 @@ export interface RunGenerationDeps {
   getCurrentSections: () => SectionNode[];
   applySections: (sections: SectionNode[]) => void;
   applyBrand: (profile: Partial<BrandProfile>) => void;
+  applyTheme: (patch: ThemePatch) => void;
+  /** Records validated work for the chat thread without affecting page state. */
+  onActivity?: (event: GenerationEventInput) => void;
   setStatus: (text: string) => void;
   setFinalMessage: (text: string, title?: string) => void;
   /** When set, only this existing section may be changed by the stream. */
@@ -17,6 +21,16 @@ export interface RunGenerationDeps {
 const DEFAULT_MAX_ATTEMPTS = 2;
 const RETRY_STATUS = "That didn't come through cleanly — trying again…";
 const NO_SUMMARY_MESSAGE = "Updated the page (the model didn't send a closing summary).";
+
+/**
+ * A provider may legitimately return prose for a conversation-only turn.
+ * Do not mistake malformed JSON for prose: a brace/bracket means the model
+ * attempted the structured protocol and should still surface a real error.
+ */
+function plainTextReply(buffer: string): string | undefined {
+  const text = buffer.trim();
+  return text && !/[{}\[\]]/.test(text) ? text : undefined;
+}
 
 /**
  * Drains a generation stream, applying each section/brand item as it
@@ -47,7 +61,7 @@ export async function runGeneration(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const sections: SectionNode[] = [...deps.getCurrentSections()];
     let sawMessage = false;
-    let sawSectionThisAttempt = false;
+    let sawPageUpdateThisAttempt = false;
 
     try {
       let buffer = "";
@@ -63,27 +77,57 @@ export async function runGeneration(
             // A scoped edit is enforced here, at the point where stream output
             // becomes page state. Prompt instructions alone are not enough.
             if (deps.allowedSectionId && item.node.id !== deps.allowedSectionId) continue;
-            sawSectionThisAttempt = true;
+            sawPageUpdateThisAttempt = true;
             const existingIndex = sections.findIndex((s) => s.id === item.node.id);
             if (existingIndex === -1) sections.push(item.node);
             else sections[existingIndex] = item.node;
             deps.applySections([...sections]);
+            deps.onActivity?.({
+              type: "section",
+              status: "complete",
+              label: `${existingIndex === -1 ? "Added" : "Updated"} ${item.node.kind} section`,
+              detail: item.node.variant,
+            });
+          } else if (item.type === "theme") {
+            // A scoped edit must remain scoped to its selected section.
+            if (deps.allowedSectionId) continue;
+            sawPageUpdateThisAttempt = true;
+            deps.applyTheme(item.patch);
+            deps.onActivity?.({
+              type: "theme",
+              status: "complete",
+              label: item.patch.themeId ? "Applied site theme" : "Updated global theme tokens",
+              detail: item.patch.themeId ?? "Semantic color, type, and spacing tokens",
+            });
           } else if (item.type === "brand") {
             deps.applyBrand(item.profile);
+            deps.onActivity?.({
+              type: "brand",
+              status: "complete",
+              label: "Updated brand profile",
+              detail: Object.keys(item.profile).join(", ") || "Brand details",
+            });
           } else {
             sawMessage = true;
             deps.setFinalMessage(item.text, item.title);
           }
         }
       }
+
+      const plainReply = plainTextReply(buffer);
+      if (plainReply) {
+        deps.setFinalMessage(plainReply);
+        return;
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       if (attempt === maxAttempts) throw error;
       deps.setStatus(RETRY_STATUS);
+      deps.onActivity?.({ type: "status", status: "running", label: RETRY_STATUS });
       continue;
     }
 
-    if (sawMessage || sawSectionThisAttempt) {
+    if (sawMessage || sawPageUpdateThisAttempt) {
       if (!sawMessage) deps.setFinalMessage(NO_SUMMARY_MESSAGE);
       return;
     }
@@ -92,5 +136,6 @@ export async function runGeneration(
       throw new Error("Model response didn't contain any page content.");
     }
     deps.setStatus(RETRY_STATUS);
+    deps.onActivity?.({ type: "status", status: "running", label: RETRY_STATUS });
   }
 }
