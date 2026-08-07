@@ -57,16 +57,19 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
  */
 // A single shared search term can't produce visually distinct photos for
 // several different slots (e.g. a bento grid's 3-5 cards), so this is a
-// bounded multi-round loop, not a single search — see systemPrompt.ts's
-// stock-photo guidance for how the model is told to use it. Checked only
-// between rounds, so a round's tool_calls are always fully answered (never
-// left with an unresolved tool_call_id) even if that round pushes slightly
-// past the nominal cap.
+// bounded multi-round loop, not a single search. Checked only between rounds,
+// so a round's tool_calls are always fully answered (never left with an
+// unresolved tool_call_id) even if that round pushes slightly past the
+// nominal cap.
 const MAX_STOCK_PHOTO_SEARCHES = 6;
 
 const STOCK_PHOTO_PLANNER_PROMPT = `You are the asset-planning step for a website builder. Decide which image
 slots need a real stock photo. Call search_stock_photos once for each distinct
-slot, with concrete scene queries. Do not write a page, prose, or JSON.`;
+slot, with concrete scene queries and a limit of 3. Never use one generic
+query for multiple slots. In particular, if the instruction asks to add or
+replace photos in an image bento grid, call the tool once for every bento item
+whose image is missing or a placeholder so each cell can receive its own
+photo. Do not write a page, prose, or JSON.`;
 
 /**
  * MiniMax's Ollama template serializes tool calls as marker-interleaved XML
@@ -109,15 +112,23 @@ export async function enrichWithStockPhotoResults(
 ): Promise<Message[]> {
   if (!pexelsApiKey) return messages;
 
-  let workingMessages = messages;
+  // The page-generation system prompt correctly forbids tool markup in the
+  // final response. Do not reuse it for planning, though: it conflicts with
+  // the planner's instruction to call the search tool and makes tool use
+  // model-dependent. The current-page context lives in the user message, so
+  // keep that (and chat history) while swapping in the planner contract.
+  let workingMessages: Message[] = [
+    { role: "system", content: STOCK_PHOTO_PLANNER_PROMPT },
+    ...messages.filter((message) => message.role !== "system"),
+  ];
   let searchesUsed = 0;
-  let miniMaxToolResults: string[] | undefined;
+  const stockPhotoResults: string[] = [];
 
   try {
     while (searchesUsed < MAX_STOCK_PHOTO_SEARCHES) {
       const decision = await ollama.chat({
         model,
-        messages: [...workingMessages, { role: "system", content: STOCK_PHOTO_PLANNER_PROMPT }],
+        messages: workingMessages,
         stream: false,
         tools: [SEARCH_STOCK_PHOTOS_TOOL],
       });
@@ -154,9 +165,8 @@ export async function enrichWithStockPhotoResults(
             error: error instanceof Error ? error.message : "Stock photo search failed.",
           });
         }
-        if (isMiniMaxToolMarkup) {
-          miniMaxToolResults = [...(miniMaxToolResults ?? []), content];
-        } else {
+        stockPhotoResults.push(content);
+        if (!isMiniMaxToolMarkup) {
           workingMessages = [
             ...workingMessages,
             { role: "tool", tool_name: "search_stock_photos", content },
@@ -174,13 +184,17 @@ export async function enrichWithStockPhotoResults(
     return messages;
   }
 
-  if (!miniMaxToolResults) return workingMessages;
+  if (stockPhotoResults.length === 0) return messages;
 
+  // The planning exchange is deliberately not included in the generation
+  // context. Surface only the curated candidates, consistently for native and
+  // MiniMax tool-call formats, then explicitly resume the page-generation
+  // contract.
   return [
     ...messages,
     {
       role: "user",
-      content: `Stock-photo search results (use candidates only if suitable):\n${miniMaxToolResults.join("\n")}\n\nReturn the requested page JSON now. Do not call tools or emit tool markup.`,
+      content: `Stock-photo search results (use candidates only if suitable):\n${stockPhotoResults.join("\n")}\n\nReturn the requested page JSON now. Do not call tools or emit tool markup. When updating an image bento grid, replace every targeted item's complete image object with one of these candidates, including src, alt, stockPhotoId, and credit.`,
     },
   ];
 }
@@ -283,8 +297,8 @@ export function ollamaProxyPlugin(
             model: body.model,
             messages,
             stream: true,
-            // Every request from this app expects a single JSON object back
-            // (see src/llm/systemPrompt.ts) — there is no plain-chat mode.
+            // Every page-changing request from this app expects valid JSON
+            // (an array of stream items; see src/llm/systemPrompt.ts).
             format: "json",
           });
 
