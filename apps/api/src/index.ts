@@ -34,6 +34,13 @@ export function createApiServer(options: ApiOptions) {
   const storage = options.storage ?? new SiteBuilderStorage(join(options.dataDirectory, "site-builder.sqlite"));
   const projects = new AgenticProjectService(join(options.dataDirectory, "chat-projects"), storage);
   const server = createServer(async (request, response) => {
+    const requestOrigin = request.headers.origin;
+    const allowedOrigin = requestOrigin === options.builderOrigin || /^http:\/\/localhost:\d+$/.test(requestOrigin ?? "")
+      ? requestOrigin ?? options.builderOrigin : options.builderOrigin;
+    response.setHeader("access-control-allow-origin", allowedOrigin);
+    response.setHeader("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
+    response.setHeader("access-control-allow-headers", "content-type");
+    if (request.method === "OPTIONS") { response.writeHead(204); return response.end(); }
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
     try {
@@ -71,10 +78,12 @@ export function createApiServer(options: ApiOptions) {
         if (!options.agentRunner) return json(response, 501, { error: "Claude Agent SDK adapter is not configured on this API server." });
         const expectedRevision = typeof input.expectedRevision === "number" ? input.expectedRevision : storage.activeRevision(parts[2])?.revision ?? 0;
         const staging = await projects.createStaging(parts[2], expectedRevision);
+        const controller = new AbortController();
+        response.once("close", () => controller.abort());
         response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         const send = (event: string, data: unknown) => response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         try {
-          for await (const event of options.agentRunner.run({ prompt: input.prompt, projectDir: staging.path, chatId: parts[2], revision: staging.baseRevision + 1 })) send(event.type, event);
+          for await (const event of options.agentRunner.run({ prompt: input.prompt, projectDir: staging.path, chatId: parts[2], revision: staging.baseRevision + 1, signal: controller.signal })) send(event.type, event);
           const revision = await projects.promoteStaging(parts[2], staging.path, staging.baseRevision, "agent");
           send("agentic-revision", revision);
         } catch (error) {

@@ -45,6 +45,14 @@ describe("useSessionsStore", () => {
     expect(after.site).not.toBe(before.site);
   });
 
+  it("persists the composer-selected generation path independently of the structured site", () => {
+    const id = useSessionsStore.getState().createSession();
+    useSessionsStore.getState().setGenerationMode(id, "agentic");
+
+    expect(useSessionsStore.getState().sessions[id]?.generationMode).toBe("agentic");
+    expect(useSessionsStore.getState().sessions[id]?.site.pages).toHaveLength(1);
+  });
+
   it("updates a single message's content in place, leaving others untouched", () => {
     const id = useSessionsStore.getState().createSession();
     useSessionsStore.getState().addMessage(id, { role: "user", content: "hi" });

@@ -421,6 +421,8 @@ const Composer: FC = () => {
   const target = activeSession?.site.pages[0]?.sections.find((section) => section.id === targetId);
   const brief = useMarketingBriefStore((state) => state.brief);
   const setBrief = useMarketingBriefStore((state) => state.setBrief);
+  const setGenerationMode = useSessionsStore((state) => state.setGenerationMode);
+  const generationMode = activeSession?.generationMode ?? "structured";
 
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
@@ -449,7 +451,11 @@ const Composer: FC = () => {
             enterKeyHint="send"
             aria-label="Message input"
           />
-          <ComposerAction briefActive={Boolean(brief)} />
+          <ComposerAction
+            briefActive={Boolean(brief)}
+            generationMode={generationMode}
+            onGenerationModeChange={(mode) => activeSession && setGenerationMode(activeSession.id, mode)}
+          />
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
@@ -526,10 +532,28 @@ const ComposerSelectionFocus: FC<{ targetLabel?: string }> = ({ targetLabel }) =
   return null;
 };
 
-const ComposerAction: FC<{ briefActive?: boolean }> = ({ briefActive = false }) => {
+const ComposerAction: FC<{
+  briefActive?: boolean;
+  generationMode: "structured" | "agentic";
+  onGenerationModeChange: (mode: "structured" | "agentic") => void;
+}> = ({ briefActive = false, generationMode, onGenerationModeChange }) => {
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
-      {!briefActive && <ComposerAddAttachment />}
+      <div className="flex items-center gap-1.5">
+        {!briefActive && <ComposerAddAttachment />}
+        <label className="text-xs text-muted-foreground">
+          <span className="sr-only">Generation path</span>
+          <select
+            aria-label="Generation path"
+            value={generationMode}
+            onChange={(event) => onGenerationModeChange(event.target.value as "structured" | "agentic")}
+            className="h-7 max-w-36 rounded-full border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <option value="structured">Structured</option>
+            <option value="agentic">HTML agent</option>
+          </select>
+        </label>
+      </div>
       <div className="flex items-center gap-1.5">
         {!briefActive && <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>

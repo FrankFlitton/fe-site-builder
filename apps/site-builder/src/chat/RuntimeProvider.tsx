@@ -14,6 +14,7 @@ import { streamChat, type ChatMessageInput } from "@/llm/client";
 import { SYSTEM_PROMPT } from "@/llm/systemPrompt";
 import { runGeneration } from "@/chat/runGeneration";
 import { useMarketingBriefStore } from "@/store/marketingBriefStore";
+import { apiClient } from "@/api/client";
 import {
   createSiteTheme,
   isBrandCapsuleMeaningful,
@@ -46,6 +47,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const appendGenerationEvent = useSessionsStore((state) => state.appendGenerationEvent);
   const finishGeneration = useSessionsStore((state) => state.finishGeneration);
   const updateSite = useSessionsStore((state) => state.updateSite);
+  const setApiChatId = useSessionsStore((state) => state.setApiChatId);
+  const setAgenticArtifact = useSessionsStore((state) => state.setAgenticArtifact);
   const renameSession = useSessionsStore((state) => state.renameSession);
   const modelId = useModelStore((state) => state.selectedModelId);
   const [isRunning, setIsRunning] = useState(false);
@@ -57,6 +60,49 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         : undefined,
     [],
   );
+  const runAgenticPrompt = useCallback(async (input: string) => {
+    if (!sessionId) return;
+    const session = useSessionsStore.getState().sessions[sessionId];
+    if (!session) return;
+    const assistantMessage = addMessage(sessionId, { role: "assistant", content: INITIAL_STATUS });
+    appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "running", label: "Preparing agentic project" });
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    try {
+      let apiChatId = session.apiChatId;
+      if (!apiChatId) {
+        updateMessageContent(sessionId, assistantMessage.id, "Creating a server-backed project…");
+        const remote = await apiClient.createChat(session.title, "agentic");
+        apiChatId = remote.id;
+        setApiChatId(sessionId, apiChatId);
+      }
+      await apiClient.generate(apiChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
+        if (event.type === "status" && typeof (event.data as { text?: unknown }).text === "string") {
+          updateMessageContent(sessionId, assistantMessage.id, (event.data as { text: string }).text);
+        }
+        if (event.type === "message" && typeof (event.data as { text?: unknown }).text === "string") {
+          updateMessageContent(sessionId, assistantMessage.id, (event.data as { text: string }).text);
+        }
+        if (event.type === "agentic-revision") {
+          void apiClient.getChat(apiChatId).then((remote) => {
+            if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, apiChatId);
+          });
+        }
+      });
+      const remote = await apiClient.getChat(apiChatId);
+      if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, apiChatId);
+      updateMessageContent(sessionId, assistantMessage.id, "Your agentic HTML site is ready to review.");
+      finishGeneration(sessionId, assistantMessage.id, "complete", "Agentic revision ready");
+    } catch (error) {
+      const cancelled = error instanceof DOMException && error.name === "AbortError";
+      updateMessageContent(sessionId, assistantMessage.id, cancelled ? "Generation cancelled." : `I ran into a problem: ${error instanceof Error ? error.message : "unknown error"}`);
+      finishGeneration(sessionId, assistantMessage.id, "error", cancelled ? "Generation cancelled" : "Agentic generation failed");
+    } finally {
+      setIsRunning(false);
+      abortRef.current = null;
+    }
+  }, [addMessage, appendGenerationEvent, finishGeneration, sessionId, setAgenticArtifact, setApiChatId, updateMessageContent]);
   const runPrompt = useCallback(
     async (input: string, history: ChatMessageInput[], targetSectionId?: string) => {
       if (!sessionId) return;
@@ -194,9 +240,13 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }));
       addMessage(sessionId, { role: "user", content: input });
       useMarketingBriefStore.getState().clearBrief();
+      if ((session.generationMode ?? "structured") === "agentic") {
+        await runAgenticPrompt(input);
+        return;
+      }
       await runPrompt(input, history, targetSectionId);
     },
-    [sessionId, addMessage, setMessages, updateSite, runPrompt],
+    [sessionId, addMessage, setMessages, updateSite, runAgenticPrompt, runPrompt],
   );
 
   const onReload = useCallback(

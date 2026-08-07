@@ -12,8 +12,13 @@ npm run dev
 
 The API stores its SQLite database and revisioned projects under `data/`
 (ignored by Git). Set `BUILDER_ORIGIN` when the Vite origin differs from
-`http://localhost:5173`. An Agent SDK adapter is intentionally server-only;
-no provider credential is read by the browser.
+`http://localhost:5173`.
+
+To enable Agentic HTML generation, add `ANTHROPIC_API_KEY` to the root `.env`.
+Optionally set `CLAUDE_AGENT_MODEL` (the default is `haiku`). The API starts the
+Claude Code SDK only on the server and constrains it to a staged static project;
+no provider credential is read by the browser. Without this key, structured
+generation still works and Agentic mode reports that generation is unavailable.
 
 A frontend-only, conversational website builder. Describe a site in a chat
 interface; an LLM builds it as a structured document and it renders live in

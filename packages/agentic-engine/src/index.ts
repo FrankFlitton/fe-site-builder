@@ -1,6 +1,8 @@
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
+import { load } from "cheerio";
+import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { isAgenticManifest, type AgenticManifest, type AgenticRevision, type EditorCommand } from "@fe-site-builder/schema";
 import type { SiteBuilderStorage } from "@fe-site-builder/storage";
 
@@ -8,7 +10,7 @@ const ALLOWED_FILES = /^(manifest\.json|pages\/[A-Za-z0-9][A-Za-z0-9._-]*\.html|
 
 export class ProjectValidationError extends Error {}
 
-export type AgentRunRequest = { prompt: string; projectDir: string; chatId: string; revision: number };
+export type AgentRunRequest = { prompt: string; projectDir: string; chatId: string; revision: number; signal?: AbortSignal };
 export interface AgentRunner { run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }>; }
 
 /** Explicit capability boundary for a future Claude Agent SDK adapter. */
@@ -17,6 +19,56 @@ export const agentSkillCatalog = [
   { name: "design", purpose: "Use static HTML, local CSS, semantic tokens, and stable builder IDs." },
   { name: "validation", purpose: "Finish with manifest.json and at least one valid page." },
 ] as const;
+
+const AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
+const BLOCKED_AGENT_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "Agent"];
+const AGENT_SYSTEM_PROMPT = `You are building a static, multi-page website in the current working directory. You may only read, list, search, write, and edit files in this project. Do not use shell, network, browser, package-install, or task/sub-agent tools. Create or update manifest.json, pages/*.html, styles/*.css, and local assets only.
+
+manifest.json is mandatory and must be JSON matching this exact shape (with your own name/pages):
+{"version":1,"name":"Ember","entryPageId":"home","pages":[{"id":"home","path":"/","title":"Home","file":"pages/home.html"}]}
+Every page entry must have string id, path, title, and a file exactly matching pages/<filename>.html. entryPageId must equal one page id. Do not add manifest fields other than version, name, entryPageId, pages, and optional theme. Create every listed HTML file.
+
+Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers. Never write scripts, inline event handlers, iframes, object, or embed elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
+
+/** Server-only Agent SDK adapter, constrained to the staged project. */
+export class ClaudeAgentRunner implements AgentRunner {
+  constructor(private readonly apiKey: string, private readonly model?: string) {}
+
+  async *run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }> {
+    const abortController = new AbortController();
+    const abort = () => abortController.abort();
+    request.signal?.addEventListener("abort", abort, { once: true });
+    try {
+      const options: Options = {
+        abortController,
+        cwd: request.projectDir,
+        model: this.model,
+        tools: AGENT_TOOLS,
+        allowedTools: AGENT_TOOLS,
+        disallowedTools: BLOCKED_AGENT_TOOLS,
+        permissionMode: "acceptEdits",
+        maxTurns: 12,
+        settingSources: [],
+        strictMcpConfig: true,
+        systemPrompt: { type: "preset", preset: "claude_code", append: AGENT_SYSTEM_PROMPT },
+        env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: "fe-site-builder" },
+      };
+      for await (const event of query({ prompt: request.prompt, options })) {
+        if (event.type === "assistant") {
+          const text = event.message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
+          if (text) yield { type: "message", text };
+        } else if (event.type === "result") {
+          if (event.subtype !== "success") throw new Error(event.errors.join("\n") || "Claude generation failed.");
+          yield { type: "status", text: "Validating generated project" };
+        } else if (event.type === "system" && event.subtype === "init") {
+          yield { type: "status", text: "Claude is planning the site" };
+        }
+      }
+    } finally {
+      request.signal?.removeEventListener("abort", abort);
+    }
+  }
+}
 
 function projectPath(root: string, chatId: string, revision: number): string {
   return join(root, chatId, "revisions", String(revision));
@@ -54,6 +106,31 @@ async function digestDirectory(directory: string): Promise<string> {
     hash.update(file); hash.update(await readFile(join(directory, file)));
   }
   return hash.digest("hex");
+}
+
+function nodeByBuilderId($: ReturnType<typeof load>, id: string) {
+  return $("[data-builder-id]").filter((_index, element) => $(element).attr("data-builder-id") === id).first();
+}
+
+function applyMoveCommand(html: string, command: Extract<EditorCommand, { type: "move" }>): string {
+  if (!command.ids.length || new Set(command.ids).size !== command.ids.length) throw new Error("Select one or more unique elements to move.");
+  if (command.ids.includes(command.targetId)) throw new Error("An element cannot be moved relative to itself.");
+  const $ = load(html, { xmlMode: false });
+  const target = nodeByBuilderId($, command.targetId);
+  if (!target.length) throw new Error("Move target no longer exists.");
+  const nodes = command.ids.map((id) => {
+    const node = nodeByBuilderId($, id);
+    if (!node.length) throw new Error(`Selected element ${id} no longer exists.`);
+    if (node.find(target).length) throw new Error("An element cannot be moved into its own descendant.");
+    return node;
+  });
+  if (command.position === "inside" && target.attr("data-builder-dropzone") === undefined) throw new Error("Only declared dropzones accept nested content.");
+  for (const node of nodes) {
+    if (command.position === "before") target.before(node);
+    else if (command.position === "after") target.after(node);
+    else target.append(node);
+  }
+  return $.html();
 }
 
 /** A filesystem project transaction: copy active -> stage -> validate -> atomic rename -> SQLite promotion. */
@@ -102,9 +179,12 @@ export class AgenticProjectService {
     const active = this.storage.activeRevision(chatId);
     const page = active?.manifest.pages.find((candidate) => candidate.id === pageId);
     if (!page) { await rm(path, { recursive: true, force: true }); throw new Error("Unknown page."); }
-    if (command.type === "move") { await rm(path, { recursive: true, force: true }); throw new Error("Move commands require the DOM editor adapter and are not yet enabled."); }
     const filename = join(path, page.file);
     let html = await readFile(filename, "utf8");
+    if (command.type === "move") {
+      await writeFile(filename, applyMoveCommand(html, command));
+      return this.promoteStaging(chatId, path, baseRevision, "editor");
+    }
     const id = command.type === "set-style" ? command.ids[0] : command.id;
     const changes = command.type === "set-style"
       ? [[command.property, command.value]]

@@ -73,6 +73,7 @@ interface SessionsState {
     updater: (site: SiteDocument) => SiteDocument,
   ) => void;
   setGenerationMode: (sessionId: string, mode: GenerationMode) => void;
+  setApiChatId: (sessionId: string, apiChatId: string) => void;
   setAgenticArtifact: (sessionId: string, artifact: AgenticArtifact, apiChatId?: string) => void;
 }
 
@@ -267,6 +268,14 @@ export const useSessionsStore = create<SessionsState>()(
           const session = state.sessions[sessionId];
           if (!session) return state;
           return { sessions: { ...state.sessions, [sessionId]: { ...session, generationMode, updatedAt: Date.now() } } };
+        });
+      },
+
+      setApiChatId: (sessionId, apiChatId) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return { sessions: { ...state.sessions, [sessionId]: { ...session, apiChatId, updatedAt: Date.now() } } };
         });
       },
 

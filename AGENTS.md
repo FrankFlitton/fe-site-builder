@@ -97,6 +97,8 @@ location for a workspace member.
 | --- | --- | --- |
 | `OLLAMA_CLOUD_KEY` | Yes | Ollama Cloud API key (ollama.com/settings/keys). Without it, `/api/chat` returns a 500 with a clear message — nothing else in the app works. |
 | `PEXELS_API_KEY` | No | Enables the model's stock-photo search tool for hero/gallery images. Without it, generation proceeds normally, just without real photos (the model falls back to placeholders). |
+| `ANTHROPIC_API_KEY` | No | Enables agentic static-project generation in `apps/api`. It is read only by the API process; without it, the structured path remains available. |
+| `CLAUDE_AGENT_MODEL` | No | Optional Claude Code model alias or ID for agentic generation; defaults to `haiku`. |
 
 Never commit `.env` — it's gitignored. Never put secrets in `VITE_`-prefixed
 vars; those get inlined into the client bundle. These two are read
