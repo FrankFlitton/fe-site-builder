@@ -4,6 +4,7 @@ import {
   Italic,
   MessageCircleMore,
   RotateCcw,
+  Sparkles,
   Type,
   X,
 } from "lucide-react";
@@ -392,10 +393,15 @@ export function AgenticPreview({
         )}
         <div className="relative grid flex-1 place-items-center overflow-hidden p-8 text-center">
           <DotWaveIllustration className="absolute inset-0" />
-          <p className="relative rounded-full bg-background/80 px-3 py-1.5 text-sm text-muted-foreground backdrop-blur-sm">
-            Agentic generation will appear here after the API promotes its
-            first revision.
-          </p>
+          <div className="relative flex flex-col items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded border border-border bg-background">
+              <Sparkles className="size-4 text-foreground" />
+            </div>
+            <p className="max-w-xs text-sm text-muted-foreground">
+              Agentic generation will appear here after the API promotes its
+              first revision.
+            </p>
+          </div>
         </div>
       </div>
     );
