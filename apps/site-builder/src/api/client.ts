@@ -1,10 +1,12 @@
 import type { AgenticArtifact, AgenticRevision, BrandProfile, EditorCommand, GenerationMode } from "@fe-site-builder/schema";
+import { parseErrorResponse } from "@/lib/http";
+import { readDelimitedFrames } from "@/lib/stream";
 
 const apiOrigin = import.meta.env.VITE_API_ORIGIN ?? "http://localhost:8787";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiOrigin}${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({ error: response.statusText }))).error);
+  if (!response.ok) throw new Error(await parseErrorResponse(response));
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
@@ -20,10 +22,7 @@ export const apiClient = {
       method: "POST", headers: { "content-type": "application/json" }, signal,
       body: JSON.stringify({ prompt, expectedRevision }),
     });
-    if (!response.ok || !response.body) throw new Error((await response.json().catch(() => ({ error: response.statusText }))).error);
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    if (!response.ok || !response.body) throw new Error(await parseErrorResponse(response));
     const dispatch = (frame: string) => {
       const eventType = /^event:\s*(.+)$/m.exec(frame)?.[1] ?? "message";
       const match = /(?:^|\n)data:\s*(.+)/.exec(frame);
@@ -32,16 +31,6 @@ export const apiClient = {
       if (eventType === "error") throw new Error(typeof data === "object" && data !== null && "message" in data && typeof data.message === "string" ? data.message : "Agentic generation failed.");
       onEvent({ type: eventType, data });
     };
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      let boundary: number;
-      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        dispatch(frame);
-      }
-      if (done) { if (buffer.trim()) dispatch(buffer); break; }
-    }
+    for await (const frame of readDelimitedFrames(response.body.getReader(), "\n\n")) dispatch(frame);
   },
 };

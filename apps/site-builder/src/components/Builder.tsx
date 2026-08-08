@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ContentImage, type SectionNode } from "@fe-site-builder/schema";
+import { cn } from "@/lib/utils";
 import { useSessionsStore, type Session } from "@/store/sessions";
 import { useSelectionStore } from "@/store/selectionStore";
 import { RuntimeProvider } from "@/chat/RuntimeProvider";
@@ -167,7 +168,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
         </div>}
         <div
           ref={previewFullscreenRef}
-          className={`flex min-h-0 flex-1 flex-col ${isPreviewFullscreen ? "bg-muted/30" : ""}`}
+          className={cn("flex min-h-0 flex-1 flex-col", isPreviewFullscreen && "bg-muted/30")}
         >
           {generationMode === "agentic" ? <AgenticPreview
             chatId={activeSession.apiChatId}
@@ -180,7 +181,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
             onToggleFullscreen={() => void togglePreviewFullscreen()}
           /> : <div
             ref={previewRef}
-            className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
+            className={cn("relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4", mode === "select" && "cursor-crosshair")}
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
             onScroll={refreshSelectedRect}

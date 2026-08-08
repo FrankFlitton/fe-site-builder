@@ -6,9 +6,8 @@ import {
   WebSpeechDictationAdapter,
   type AppendMessage,
   type MessageQueueController,
-  type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { useSessionsStore, type ChatMessage } from "@/store/sessions";
+import { useSessionsStore } from "@/store/sessions";
 import { useModelStore } from "@/store/modelStore";
 import { useBrandStore } from "@/store/brandStore";
 import { useSelectionStore } from "@/store/selectionStore";
@@ -19,37 +18,12 @@ import { useMarketingBriefStore } from "@/store/marketingBriefStore";
 import { apiClient } from "@/api/client";
 import {
   createSiteTheme,
-  isAgenticManifest,
   isBrandCapsuleMeaningful,
   mergeThemeOverrides,
   toBrandCapsule,
-  type AgenticArtifact,
-  type AgenticRevision,
 } from "@fe-site-builder/schema";
-
-const convertMessage = (message: ChatMessage): ThreadMessageLike => ({
-  id: message.id,
-  role: message.role,
-  content: [
-    ...(message.reasoning
-      ? [{
-          type: "reasoning" as const,
-          text: message.reasoning,
-          status: { type: message.reasoningStatus === "running" ? "running" as const : "complete" as const },
-        }]
-      : []),
-    { type: "text", text: message.content },
-  ],
-  createdAt: new Date(message.createdAt),
-  // Drives MessagePrimitive.Error/ErrorPrimitive.Message (see thread.tsx's
-  // MessageError) — they only render for status.type "incomplete" with
-  // reason "error", so a cancelled turn (which sets no `error`) deliberately
-  // stays outside this and shows only its plain "Generation cancelled."
-  // content, not the red error box.
-  ...(message.error
-    ? { status: { type: "incomplete" as const, reason: "error" as const, error: message.error } }
-    : {}),
-});
+import { convertMessage } from "@/chat/convertMessage";
+import { agenticActivityDetail, agenticActivityLabel, agenticRevisionFromEvent, agenticTitleFromPrompt, withPromotedRevision } from "@/chat/agenticActivity";
 
 // Shown until the first section streams in — real per-section progress
 // (each one popping into the preview fully-formed) is the glass-wall
@@ -59,45 +33,6 @@ const INITIAL_STATUS = "Thinking…";
 // A stable empty-array identity so the `suggestions` useMemo below doesn't
 // invalidate on every render when there are none.
 const EMPTY_SUGGESTIONS: { prompt: string }[] = [];
-
-function agenticActivityLabel(text: string): string {
-  const firstLine = text.split("\n").find((line) => line.trim().length > 0)?.trim() ?? text;
-  return firstLine.length > 100 ? `${firstLine.slice(0, 97)}…` : firstLine;
-}
-
-function agenticActivityDetail(input: unknown): string | undefined {
-  if (input === undefined) return undefined;
-  try {
-    const detail = JSON.stringify(input, null, 2);
-    return detail.length > 2_000 ? `${detail.slice(0, 1_997)}…` : detail;
-  } catch {
-    return undefined;
-  }
-}
-
-function agenticTitleFromPrompt(input: string): string {
-  const text = input.replace(/:node\[[^\]]*\]\{id=[^}]*\}/g, "").replace(/\s+/g, " ").trim();
-  const subject = /\bfor\s+(.+)/i.exec(text)?.[1] ?? text;
-  const title = subject.replace(/^(?:a|an|the)\s+/i, "").replace(/[.!?].*$/, "").trim();
-  return title.length > 56 ? `${title.slice(0, 53).trimEnd()}…` : title || "Untitled site";
-}
-
-function agenticRevisionFromEvent(value: unknown): AgenticRevision | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const revision = value as Record<string, unknown>;
-  if (typeof revision.chatId !== "string" || !Number.isSafeInteger(revision.revision) || (revision.revision as number) < 1
-    || !isAgenticManifest(revision.manifest) || typeof revision.hash !== "string" || typeof revision.createdAt !== "string"
-    || (revision.source !== "agent" && revision.source !== "editor" && revision.source !== "seed")) return undefined;
-  return revision as AgenticRevision;
-}
-
-function withPromotedRevision(existing: AgenticArtifact | undefined, revision: AgenticRevision): AgenticArtifact {
-  return {
-    activeRevision: revision.revision,
-    revisions: [...(existing?.revisions ?? []).filter((item) => item.revision !== revision.revision), revision]
-      .sort((left, right) => left.revision - right.revision),
-  };
-}
 
 export function RuntimeProvider({ children }: { children: ReactNode }) {
   const sessionId = useSessionsStore((state) => state.activeSessionId);

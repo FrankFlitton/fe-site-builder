@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Message, Ollama } from "ollama";
-import { enrichWithStockPhotoResults, parseMiniMaxStockPhotoToolCalls } from "./ollama-proxy";
+import { enrichWithStockPhotoResults, parseMiniMaxStockPhotoToolCalls } from "./stockPhotoEnrichment.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();

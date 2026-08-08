@@ -1,4 +1,6 @@
 import type { BrandProfile } from "@fe-site-builder/schema";
+import { errorMessageFromResponseText, extractErrorMessage } from "@/lib/http";
+import { readDelimitedFrames } from "@/lib/stream";
 
 export interface ChatMessageInput {
   role: "user" | "assistant" | "system";
@@ -46,25 +48,6 @@ function chunksFromStreamLine(line: string): StreamChatChunk[] {
     chunks.push({ type: "content", text: streamPart.message.content });
   }
   return chunks;
-}
-
-/**
- * The proxy's error responses (server/ollama-proxy.ts's `sendJson`) are
- * `{"error": "..."}` JSON bodies. Surface the human-readable message rather
- * than the raw JSON text — this now renders directly in the chat's error UI
- * (see ErrorPrimitive usage in components/assistant-ui/thread.tsx), so it
- * needs to read cleanly, not as `{"error":"..."}`.
- */
-function errorMessageFromResponseText(text: string): string {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (typeof parsed === "object" && parsed !== null && typeof (parsed as { error?: unknown }).error === "string") {
-      return (parsed as { error: string }).error;
-    }
-  } catch {
-    // Not a JSON body — fall through to the raw text.
-  }
-  return text;
 }
 
 export type OnboardingField =
@@ -119,8 +102,7 @@ export async function cleanupOnboardingAnswer(
 
   const payload = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
-    const error = payload as { error?: unknown } | null;
-    throw new Error(typeof error?.error === "string" ? error.error : `Request failed with status ${response.status}`);
+    throw new Error(extractErrorMessage(payload) ?? `Request failed with status ${response.status}`);
   }
   if (typeof payload !== "object" || payload === null) {
     throw new Error("Cleanup response was not a JSON object.");
@@ -157,31 +139,13 @@ export async function* streamChat(
   }
 
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let completed = false;
 
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let newlineIndex: number;
-      while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
-        const line = buffer.slice(0, newlineIndex).trim();
-        buffer = buffer.slice(newlineIndex + 1);
-        if (!line) continue;
-        yield* chunksFromStreamLine(line);
-      }
-    }
-
-    // Decode the final partial UTF-8 sequence and accept a valid final
-    // frame even if an intermediary/provider omitted its trailing newline.
-    buffer += decoder.decode();
-    const finalLine = buffer.trim();
-    if (finalLine) {
-      yield* chunksFromStreamLine(finalLine);
+    for await (const line of readDelimitedFrames(reader, "\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      yield* chunksFromStreamLine(trimmed);
     }
     completed = true;
   } finally {

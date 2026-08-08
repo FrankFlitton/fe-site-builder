@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { acceptPreviewMessage, installPreviewRuntime, previewRuntimeSource } from "./index";
+import { builderIdHash as schemaBuilderIdHash } from "@fe-site-builder/schema";
+import { acceptPreviewMessage, builderIdHashForParityTesting, installPreviewRuntime, previewRuntimeSource } from "./index";
+
+describe("builderIdHashForParityTesting", () => {
+  it("matches packages/schema's builderIdHash — installPreviewRuntime must keep its own inline copy in sync with this one", () => {
+    for (const input of ["", "home:main:0/section:0", "menu:html:-1/body:0/article:0"]) {
+      expect(builderIdHashForParityTesting(input)).toBe(schemaBuilderIdHash(input));
+    }
+  });
+});
 
 describe("preview runtime", () => {
   it("serializes safe runtime options", () => {

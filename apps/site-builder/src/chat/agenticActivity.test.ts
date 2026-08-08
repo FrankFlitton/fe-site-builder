@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { agenticActivityDetail, agenticActivityLabel, agenticRevisionFromEvent, agenticTitleFromPrompt, withPromotedRevision } from "./agenticActivity";
+
+describe("agenticActivityLabel", () => {
+  it("uses the first non-empty line", () => {
+    expect(agenticActivityLabel("\n  Reading manifest.json\nmore detail")).toBe("Reading manifest.json");
+  });
+
+  it("truncates long lines", () => {
+    const long = "x".repeat(150);
+    expect(agenticActivityLabel(long)).toHaveLength(98);
+    expect(agenticActivityLabel(long).endsWith("…")).toBe(true);
+  });
+});
+
+describe("agenticActivityDetail", () => {
+  it("returns undefined for undefined input", () => {
+    expect(agenticActivityDetail(undefined)).toBeUndefined();
+  });
+
+  it("pretty-prints JSON-serializable input", () => {
+    expect(agenticActivityDetail({ a: 1 })).toBe(JSON.stringify({ a: 1 }, null, 2));
+  });
+
+  it("truncates very large output", () => {
+    const detail = agenticActivityDetail({ text: "x".repeat(3_000) });
+    expect(detail?.length).toBe(1_998);
+    expect(detail?.endsWith("…")).toBe(true);
+  });
+});
+
+describe("agenticTitleFromPrompt", () => {
+  it("extracts a subject after 'for'", () => {
+    expect(agenticTitleFromPrompt("Build a landing page for a cozy coffee shop")).toBe("cozy coffee shop");
+  });
+
+  it("strips a leading article and trailing punctuation", () => {
+    expect(agenticTitleFromPrompt("an artisan bakery.")).toBe("artisan bakery");
+  });
+
+  it("falls back to a default title for empty input", () => {
+    expect(agenticTitleFromPrompt("")).toBe("Untitled site");
+  });
+
+  it("strips node references embedded in a select-mode prompt", () => {
+    expect(agenticTitleFromPrompt('for :node[Hero]{id="abc"} a bakery')).toBe("bakery");
+  });
+});
+
+describe("agenticRevisionFromEvent", () => {
+  const validManifest = { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] };
+
+  it("accepts a well-shaped revision event", () => {
+    const revision = { chatId: "chat-1", revision: 1, manifest: validManifest, hash: "abc", createdAt: "2024-01-01", source: "agent" };
+    expect(agenticRevisionFromEvent(revision)).toEqual(revision);
+  });
+
+  it("rejects a malformed revision event", () => {
+    expect(agenticRevisionFromEvent({ chatId: "chat-1" })).toBeUndefined();
+    expect(agenticRevisionFromEvent(null)).toBeUndefined();
+    expect(agenticRevisionFromEvent("not an object")).toBeUndefined();
+  });
+});
+
+describe("withPromotedRevision", () => {
+  const manifest = { version: 1 as const, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" as const }] };
+  const revision = (n: number) => ({ chatId: "chat-1", revision: n, manifest, hash: `hash-${n}`, createdAt: "2024-01-01", source: "agent" as const });
+
+  it("starts a fresh artifact when there is none yet", () => {
+    expect(withPromotedRevision(undefined, revision(1))).toEqual({ activeRevision: 1, revisions: [revision(1)] });
+  });
+
+  it("replaces an existing entry for the same revision number and keeps revisions sorted", () => {
+    const existing = { activeRevision: 1, revisions: [revision(1)] };
+    const updated = withPromotedRevision(existing, { ...revision(1), hash: "hash-1-updated" });
+    expect(updated.revisions).toHaveLength(1);
+    expect(updated.revisions[0].hash).toBe("hash-1-updated");
+  });
+
+  it("appends a new revision in sorted order", () => {
+    const existing = { activeRevision: 2, revisions: [revision(2), revision(1)] };
+    const updated = withPromotedRevision(existing, revision(3));
+    expect(updated.activeRevision).toBe(3);
+    expect(updated.revisions.map((item) => item.revision)).toEqual([1, 2, 3]);
+  });
+});

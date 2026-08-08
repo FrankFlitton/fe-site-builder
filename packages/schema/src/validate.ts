@@ -2,10 +2,7 @@ import type { ContentImage, ContentListItem, ContentValue, SectionNode } from ".
 import { getVariantDefinition, type VariantFieldSpec } from "./registry";
 import { isLucideIconName } from "./icons";
 import { isSectionThemeOverride } from "./theme";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
+import { isRecord } from "./internal/guards";
 
 function isContentImage(value: unknown): value is ContentImage {
   if (!isRecord(value)) return false;

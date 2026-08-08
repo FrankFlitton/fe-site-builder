@@ -1,0 +1,40 @@
+import { isAgenticManifest, type AgenticArtifact, type AgenticRevision } from "@fe-site-builder/schema";
+
+export function agenticActivityLabel(text: string): string {
+  const firstLine = text.split("\n").find((line) => line.trim().length > 0)?.trim() ?? text;
+  return firstLine.length > 100 ? `${firstLine.slice(0, 97)}…` : firstLine;
+}
+
+export function agenticActivityDetail(input: unknown): string | undefined {
+  if (input === undefined) return undefined;
+  try {
+    const detail = JSON.stringify(input, null, 2);
+    return detail.length > 2_000 ? `${detail.slice(0, 1_997)}…` : detail;
+  } catch {
+    return undefined;
+  }
+}
+
+export function agenticTitleFromPrompt(input: string): string {
+  const text = input.replace(/:node\[[^\]]*\]\{id=[^}]*\}/g, "").replace(/\s+/g, " ").trim();
+  const subject = /\bfor\s+(.+)/i.exec(text)?.[1] ?? text;
+  const title = subject.replace(/^(?:a|an|the)\s+/i, "").replace(/[.!?].*$/, "").trim();
+  return title.length > 56 ? `${title.slice(0, 53).trimEnd()}…` : title || "Untitled site";
+}
+
+export function agenticRevisionFromEvent(value: unknown): AgenticRevision | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const revision = value as Record<string, unknown>;
+  if (typeof revision.chatId !== "string" || !Number.isSafeInteger(revision.revision) || (revision.revision as number) < 1
+    || !isAgenticManifest(revision.manifest) || typeof revision.hash !== "string" || typeof revision.createdAt !== "string"
+    || (revision.source !== "agent" && revision.source !== "editor" && revision.source !== "seed")) return undefined;
+  return revision as AgenticRevision;
+}
+
+export function withPromotedRevision(existing: AgenticArtifact | undefined, revision: AgenticRevision): AgenticArtifact {
+  return {
+    activeRevision: revision.revision,
+    revisions: [...(existing?.revisions ?? []).filter((item) => item.revision !== revision.revision), revision]
+      .sort((left, right) => left.revision - right.revision),
+  };
+}

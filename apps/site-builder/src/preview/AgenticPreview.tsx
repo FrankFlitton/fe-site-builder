@@ -1,12 +1,18 @@
 import { Bold, ImagePlus, Italic, MessageCircleMore, RotateCcw, Type, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { acceptPreviewMessage } from "@fe-site-builder/preview-runtime";
-import type { AgenticArtifact, EditorCommand, PreviewRuntimeEvent } from "@fe-site-builder/schema";
+import type { AgenticArtifact, EditorCommand } from "@fe-site-builder/schema";
 import type { SelectionMode } from "@/store/selectionStore";
 import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/api/client";
+import { resizeImageToDataUrl } from "@/lib/image";
 import emptyPreviewIllustration from "@/assets/empty-preview.png";
+import { hexColor, nodeLabel, previewUrl, withEditorRevision, type DraftEventDetail, type SelectionItem } from "./agenticPreviewHelpers";
+
+// Agentic pages commonly use full-bleed hero imagery, so allow a larger
+// bound than the structured editor's MAX_SECTION_IMAGE_DIMENSION (960).
+const MAX_AGENTIC_IMAGE_DIMENSION = 1600;
 
 type Props = {
   chatId?: string;
@@ -22,48 +28,6 @@ type Props = {
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
 };
-type SelectionItem = NonNullable<Extract<PreviewRuntimeEvent, { type: "sitebuilder:select" }>["items"]>[number];
-
-const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
-
-function previewUrl(chatId: string, revision: number | "draft", pageId?: string): string {
-  const host = new URL(previewOrigin);
-  const suffix = pageId ? `/${encodeURIComponent(pageId)}` : "";
-  if (host.hostname === "localhost") {
-    return `${host.protocol}//${chatId}--${revision}.localhost${host.port ? `:${host.port}` : ""}${suffix}`;
-  }
-  return `${previewOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${pageId ? encodeURIComponent(pageId) : ""}`;
-}
-
-type DraftEventDetail = { chatId: string; promotedRevision?: number };
-
-function readImageAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read image."));
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read image."));
-    reader.readAsDataURL(file);
-  });
-}
-
-function hexColor(value: string | undefined, fallback: string): string {
-  const channels = value?.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
-  if (!channels) return fallback;
-  return `#${channels.slice(1).map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`;
-}
-
-function nodeLabel(item: SelectionItem): string {
-  return item.label || item.tagName;
-}
-
-function withEditorRevision(existing: AgenticArtifact | undefined, revision: AgenticArtifact["revisions"][number]): AgenticArtifact {
-  return {
-    activeRevision: revision.revision,
-    revisions: [...(existing?.revisions ?? []).filter((item) => item.revision !== revision.revision), revision]
-      .sort((left, right) => left.revision - right.revision),
-  };
-}
-
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
 export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mode, onToggleMode, isFullscreen, onToggleFullscreen }: Props) {
   const container = useRef<HTMLDivElement>(null);
@@ -257,7 +221,7 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
     event.target.value = "";
     if (!file || selection.length !== 1) return;
     try {
-      const src = await readImageAsDataUrl(file);
+      const src = await resizeImageToDataUrl(file, MAX_AGENTIC_IMAGE_DIMENSION);
       postToPreview({ type: "sitebuilder:set-image", id: selection[0], src });
       stageCommand({ type: "set-image", id: selection[0], src });
     } catch (error) {

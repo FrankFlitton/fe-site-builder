@@ -1,3 +1,5 @@
+import { isRecord } from "./internal/guards";
+
 export type ThemeFamilyId =
   | "editorial-craft"
   | "modern-service"
@@ -73,10 +75,6 @@ const THEME_COLOR_KEYS: Array<keyof SiteThemeColor> = [
   "actionPrimaryText",
   "actionSecondary",
 ];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function isHexColor(value: unknown): value is string {
   return typeof value === "string" && /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(value);

@@ -100,6 +100,11 @@ interface SessionsState {
   setAgenticArtifact: (sessionId: string, artifact: AgenticArtifact, apiChatId?: string) => void;
 }
 
+/** Merges a patch into a session and bumps its `updatedAt` — the shape every mutator below applies. */
+function touch<T extends Partial<Session>>(session: Session, patch: T): Session & T {
+  return { ...session, ...patch, updatedAt: Date.now() };
+}
+
 function createSessionRecord(title: string): Session {
   const now = Date.now();
   return {
@@ -149,12 +154,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[id];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [id]: { ...session, title, updatedAt: Date.now() },
-            },
-          };
+          return { sessions: { ...state.sessions, [id]: touch(session, { title }) } };
         });
       },
 
@@ -167,16 +167,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: [...session.messages, chatMessage],
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages: [...session.messages, chatMessage] }) } };
         });
         return chatMessage;
       },
@@ -185,12 +176,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: { ...session, messages, updatedAt: Date.now() },
-            },
-          };
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -198,18 +184,10 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: session.messages.map((message) =>
-                  message.id === messageId ? { ...message, content } : message,
-                ),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          const messages = session.messages.map((message) =>
+            message.id === messageId ? { ...message, content } : message,
+          );
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -217,20 +195,12 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: session.messages.map((message) =>
-                  message.id === messageId
-                    ? { ...message, reasoning, reasoningStatus: status }
-                    : message,
-                ),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          const messages = session.messages.map((message) =>
+            message.id === messageId
+              ? { ...message, reasoning, reasoningStatus: status }
+              : message,
+          );
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -238,18 +208,10 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: session.messages.map((message) =>
-                  message.id === messageId ? { ...message, error } : message,
-                ),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          const messages = session.messages.map((message) =>
+            message.id === messageId ? { ...message, error } : message,
+          );
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -257,18 +219,10 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: session.messages.map((message) =>
-                  message.id === messageId ? { ...message, suggestions } : message,
-                ),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          const messages = session.messages.map((message) =>
+            message.id === messageId ? { ...message, suggestions } : message,
+          );
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -281,23 +235,15 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: session.messages.map((message) =>
-                  message.id === messageId
-                    ? {
-                        ...message,
-                        generationEvents: [...(message.generationEvents ?? []), generationEvent],
-                      }
-                    : message,
-                ),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          const messages = session.messages.map((message) =>
+            message.id === messageId
+              ? {
+                  ...message,
+                  generationEvents: [...(message.generationEvents ?? []), generationEvent],
+                }
+              : message,
+          );
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -305,27 +251,19 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                messages: session.messages.map((message) =>
-                  message.id === messageId
-                    ? {
-                        ...message,
-                        generationEvents: message.generationEvents?.map((event) =>
-                          event.type === "status" && event.status === "running"
-                            ? { ...event, status, label: label ?? event.label }
-                            : event,
-                        ),
-                      }
-                    : message,
-                ),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          const messages = session.messages.map((message) =>
+            message.id === messageId
+              ? {
+                  ...message,
+                  generationEvents: message.generationEvents?.map((event) =>
+                    event.type === "status" && event.status === "running"
+                      ? { ...event, status, label: label ?? event.label }
+                      : event,
+                  ),
+                }
+              : message,
+          );
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { messages }) } };
         });
       },
 
@@ -333,16 +271,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return {
-            sessions: {
-              ...state.sessions,
-              [sessionId]: {
-                ...session,
-                site: updater(session.site),
-                updatedAt: Date.now(),
-              },
-            },
-          };
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { site: updater(session.site) }) } };
         });
       },
 
@@ -350,7 +279,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return { sessions: { ...state.sessions, [sessionId]: { ...session, generationMode, updatedAt: Date.now() } } };
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { generationMode }) } };
         });
       },
 
@@ -358,7 +287,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return { sessions: { ...state.sessions, [sessionId]: { ...session, apiChatId, updatedAt: Date.now() } } };
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { apiChatId }) } };
         });
       },
 
@@ -366,7 +295,7 @@ export const useSessionsStore = create<SessionsState>()(
         set((state) => {
           const session = state.sessions[sessionId];
           if (!session) return state;
-          return { sessions: { ...state.sessions, [sessionId]: { ...session, agentic, apiChatId: apiChatId ?? session.apiChatId, updatedAt: Date.now() } } };
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { agentic, apiChatId: apiChatId ?? session.apiChatId }) } };
         });
       },
     }),

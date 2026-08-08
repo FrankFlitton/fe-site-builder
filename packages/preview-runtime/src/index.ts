@@ -2,7 +2,17 @@ import { isPreviewRuntimeEvent, type PreviewRuntimeEvent } from "@fe-site-builde
 
 export type RuntimeOptions = { pageId: string; parentOrigin: string; theme?: Record<string, string>; pages?: Array<{ id: string; path: string }> };
 
-/** Installs the sole allowed executable behavior in agent-authored previews. */
+/**
+ * Installs the sole allowed executable behavior in agent-authored previews.
+ *
+ * Must close over nothing outside its own body — see `previewRuntimeSource`
+ * below, which serializes this function via `.toString()`. That means the
+ * builder-ID constants/hash inlined just below duplicate
+ * `packages/schema/src/builderIds.ts` (used directly by `packages/agentic-engine`,
+ * which has no such constraint) rather than importing it. See
+ * `builderIdHashForParityTesting` at the bottom of this file for the test
+ * that keeps the two copies from silently drifting.
+ */
 export function installPreviewRuntime(options: RuntimeOptions): () => void {
   const selection = new Set<string>();
   const editableElementSelector = "main,section,article,aside,header,footer,nav,div,figure,form,ul,ol,li,h1,h2,h3,h4,h5,h6,p,blockquote,pre,button,a,label,input,textarea,select,img,picture,video,audio";
@@ -363,6 +373,21 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
 export function acceptPreviewMessage(event: MessageEvent, frame: HTMLIFrameElement, expectedOrigin: string): PreviewRuntimeEvent | undefined {
   if (event.origin !== expectedOrigin || event.source !== frame.contentWindow || !isPreviewRuntimeEvent(event.data)) return undefined;
   return event.data;
+}
+
+/**
+ * Byte-identical copy of the hash inlined in `installPreviewRuntime` above,
+ * exported only so a test can assert it matches
+ * `packages/schema/src/builderIds.ts`'s `builderIdHash` — never call this
+ * from application code, and never let it drift from the inline copy.
+ */
+export function builderIdHashForParityTesting(value: string): string {
+  let hash = 2_166_136_261;
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return (hash >>> 0).toString(36);
 }
 
 /** Serialized into the isolated document by the API; no generated script runs. */

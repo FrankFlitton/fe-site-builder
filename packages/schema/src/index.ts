@@ -7,3 +7,4 @@ export * from "./icons";
 export * from "./factory";
 export * from "./validate";
 export * from "./agentic";
+export * from "./builderIds";

@@ -1,12 +1,12 @@
 import { createServer, request as requestUpstream } from "node:http";
+import { DEFAULT_PREVIEW_API_ORIGIN, DEFAULT_PREVIEW_HOST_PORT, REVISION_HOST_PATTERN } from "./constants.js";
 
-const port = Number(process.env.PREVIEW_HOST_PORT ?? 8788);
-const upstream = new URL(process.env.PREVIEW_API_ORIGIN ?? "http://localhost:8787");
-const revisionHost = /^[0-9a-f-]+--(draft|[1-9]\d*)\.localhost(?::\d+)?$/i;
+const port = Number(process.env.PREVIEW_HOST_PORT ?? DEFAULT_PREVIEW_HOST_PORT);
+const upstream = new URL(process.env.PREVIEW_API_ORIGIN ?? DEFAULT_PREVIEW_API_ORIGIN);
 
 /** Local-only origin boundary: API owns validated project files; this exposes each revision (or the agent's live "draft" staging directory) on its own origin. */
 const server = createServer((incoming, outgoing) => {
-  if (!revisionHost.test(incoming.headers.host ?? "")) {
+  if (!REVISION_HOST_PATTERN.test(incoming.headers.host ?? "")) {
     outgoing.writeHead(404, { "content-type": "application/json; charset=utf-8" });
     outgoing.end(JSON.stringify({ error: "Use <chat-id>--<revision>.localhost (or <chat-id>--draft.localhost) for previews." }));
     return;

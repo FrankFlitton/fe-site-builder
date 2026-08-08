@@ -1,3 +1,5 @@
+import { isRecord } from "./internal/guards";
+
 /** A chat may retain both representations so users can compare approaches. */
 export type GenerationMode = "structured" | "agentic";
 
@@ -70,10 +72,6 @@ export type EditorCommand =
   | { type: "set-html"; id: string; html: string }
   | { type: "set-image"; id: string; src: string; alt?: string }
   | { type: "set-freeform-position"; id: string; breakpoint: "desktop" | "tablet" | "mobile"; x: string; y: string; width?: string; height?: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function isSafeRelativeFile(value: unknown): value is `pages/${string}.html` {
   return typeof value === "string"
