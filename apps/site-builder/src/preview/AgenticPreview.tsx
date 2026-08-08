@@ -1,19 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { acceptPreviewMessage } from "@fe-site-builder/preview-runtime";
-import type { AgenticArtifact, PreviewRuntimeEvent } from "@fe-site-builder/schema";
+import type { AgenticArtifact, EditorCommand, PreviewRuntimeEvent } from "@fe-site-builder/schema";
+import { apiClient } from "@/api/client";
 
-type Props = { chatId?: string; artifact?: AgenticArtifact };
+type Props = { chatId?: string; artifact?: AgenticArtifact; onArtifactChange?: (artifact: AgenticArtifact) => void };
 
-const apiOrigin = import.meta.env.VITE_API_ORIGIN ?? "http://localhost:8787";
+const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
+
+function previewUrl(chatId: string, revision: number, pageId: string): string {
+  const host = new URL(previewOrigin);
+  if (host.hostname === "localhost") {
+    return `${host.protocol}//${chatId}--${revision}.localhost${host.port ? `:${host.port}` : ""}/${encodeURIComponent(pageId)}`;
+  }
+  return `${previewOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${encodeURIComponent(pageId)}`;
+}
 
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
-export function AgenticPreview({ chatId, artifact }: Props) {
+export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [pageId, setPageId] = useState<string | undefined>(artifact?.revisions.at(-1)?.manifest.entryPageId);
   const [selection, setSelection] = useState<string[]>([]);
+  const [targetId, setTargetId] = useState<string>();
+  const [isSaving, setIsSaving] = useState(false);
+  const [editorError, setEditorError] = useState<string>();
   const revision = artifact?.activeRevision;
   const page = artifact?.revisions.find((item) => item.revision === revision)?.manifest.pages.find((item) => item.id === pageId);
-  const src = useMemo(() => chatId && revision && page ? `${apiOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${encodeURIComponent(page.id)}` : undefined, [chatId, page, revision]);
+  const src = useMemo(() => chatId && revision && page ? previewUrl(chatId, revision, page.id) : undefined, [chatId, page, revision]);
+  const movableIds = selection.filter((id) => id !== targetId);
+
+  const applyCommand = async (command: EditorCommand) => {
+    if (!chatId || !revision || !page) return;
+    setIsSaving(true); setEditorError(undefined);
+    try {
+      await apiClient.command(chatId, revision, page.id, command);
+      const remote = await apiClient.getChat(chatId);
+      if (remote.agentic) onArtifactChange?.(remote.agentic);
+      setSelection([]);
+    } catch (error) {
+      setEditorError(error instanceof Error ? error.message : "Could not save the edit.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   useEffect(() => {
     const listener = (event: MessageEvent) => {
@@ -34,5 +62,5 @@ export function AgenticPreview({ chatId, artifact }: Props) {
   }, []);
 
   if (!src || !page) return <div className="grid min-h-0 flex-1 place-items-center bg-muted/30 p-8 text-center text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</div>;
-  return <div className="relative min-h-0 flex-1 bg-muted/30 p-4"><div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground"><span>Page: {page.title}</span>{selection.length > 0 && <span>Selected: {selection.join(", ")}</span>}</div><iframe ref={frame} src={src} title={`Agentic preview: ${page.title}`} sandbox="allow-scripts allow-forms" className="h-full min-h-[480px] w-full border-0 bg-white shadow-sm" /></div>;
+  return <div className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4"><div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>Page: {page.title}</span><span>Click to select; shift-click to select multiple.</span>{selection.length > 0 && <span>Selected: {selection.join(", ")}</span>}</div><div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-background/90 p-2 text-xs"><button type="button" disabled={!selection.length || isSaving} onClick={() => setTargetId(selection[0])} className="rounded border border-border px-2 py-1 disabled:opacity-50">Set move target</button><span className="text-muted-foreground">{targetId ? `Target: ${targetId}` : "Choose a target, then shift-select blocks to move."}</span><button type="button" disabled={!targetId || !movableIds.length || isSaving} onClick={() => void applyCommand({ type: "move", ids: movableIds, targetId: targetId!, position: "before" })} className="rounded border border-border px-2 py-1 disabled:opacity-50">Move before</button><button type="button" disabled={!targetId || !movableIds.length || isSaving} onClick={() => void applyCommand({ type: "move", ids: movableIds, targetId: targetId!, position: "after" })} className="rounded border border-border px-2 py-1 disabled:opacity-50">Move after</button><label className="flex items-center gap-1">Text <input aria-label="Selected text color" type="color" defaultValue="#111111" disabled={!selection.length || isSaving} onChange={(event) => void applyCommand({ type: "set-style", ids: selection, property: "color", value: event.target.value })} /></label><label className="flex items-center gap-1">Surface <input aria-label="Selected surface color" type="color" defaultValue="#ffffff" disabled={!selection.length || isSaving} onChange={(event) => void applyCommand({ type: "set-style", ids: selection, property: "background-color", value: event.target.value })} /></label>{editorError && <span className="text-destructive">{editorError}</span>}</div><iframe ref={frame} src={src} title={`Agentic preview: ${page.title}`} sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white shadow-sm" /></div>;
 }

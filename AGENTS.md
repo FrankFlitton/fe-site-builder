@@ -76,7 +76,7 @@ Always from the repo root (npm workspaces):
 
 ```bash
 npm install
-npm run dev          # starts apps/site-builder's Vite dev server
+npm run dev          # starts the Vite app, API, and local revision-preview host
 npm test              # vitest across every workspace package (root vitest.config.ts uses `projects`)
 npm run typecheck     # tsc -b --noEmit in every workspace package
 npm run build          # production build

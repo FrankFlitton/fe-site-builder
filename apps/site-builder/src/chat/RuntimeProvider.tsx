@@ -34,6 +34,14 @@ const convertMessage = (message: ChatMessage): ThreadMessageLike => ({
 // signal after that.
 const INITIAL_STATUS = "Thinking…";
 
+// Generation-activity labels render on one line next to a status dot, so a
+// multi-sentence agent message gets a short label here; the full text still
+// lands in `detail`, which the activity row expands to show.
+function agenticActivityLabel(text: string): string {
+  const firstLine = text.split("\n").find((line) => line.trim().length > 0)?.trim() ?? text;
+  return firstLine.length > 100 ? `${firstLine.slice(0, 97)}…` : firstLine;
+}
+
 export function RuntimeProvider({ children }: { children: ReactNode }) {
   const sessionId = useSessionsStore((state) => state.activeSessionId);
   const messages = useSessionsStore((state) =>
@@ -78,11 +86,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         setApiChatId(sessionId, apiChatId);
       }
       await apiClient.generate(apiChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
-        if (event.type === "status" && typeof (event.data as { text?: unknown }).text === "string") {
-          updateMessageContent(sessionId, assistantMessage.id, (event.data as { text: string }).text);
-        }
-        if (event.type === "message" && typeof (event.data as { text?: unknown }).text === "string") {
-          updateMessageContent(sessionId, assistantMessage.id, (event.data as { text: string }).text);
+        if ((event.type === "status" || event.type === "message") && typeof (event.data as { text?: unknown }).text === "string") {
+          const text = (event.data as { text: string }).text;
+          // Every status/message event is a distinct step the agent took, not
+          // a replacement for the last one — append to the visible log so the
+          // whole run stays inspectable, instead of only ever showing the
+          // most recent line.
+          updateMessageContent(sessionId, assistantMessage.id, text);
+          appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "complete", label: agenticActivityLabel(text), detail: text });
         }
         if (event.type === "agentic-revision") {
           void apiClient.getChat(apiChatId).then((remote) => {

@@ -22,6 +22,7 @@ export function Builder() {
 
 function BuilderContent({ activeSession }: { activeSession: Session }) {
   const updateSite = useSessionsStore((state) => state.updateSite);
+  const setAgenticArtifact = useSessionsStore((state) => state.setAgenticArtifact);
   const mode = useSelectionStore((state) => state.mode);
   const selectedSectionId = useSelectionStore((state) => state.selectedSectionId);
   const setMode = useSelectionStore((state) => state.setMode);
@@ -181,7 +182,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
           ref={previewFullscreenRef}
           className={`flex min-h-0 flex-1 flex-col ${isPreviewFullscreen ? "bg-muted/30" : ""}`}
         >
-          {generationMode === "agentic" ? <AgenticPreview chatId={activeSession.apiChatId} artifact={activeSession.agentic} /> : <div
+          {generationMode === "agentic" ? <AgenticPreview chatId={activeSession.apiChatId} artifact={activeSession.agentic} onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)} /> : <div
             ref={previewRef}
             className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
             onPointerDown={handlePointerDown}

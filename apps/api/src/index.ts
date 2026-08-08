@@ -29,10 +29,52 @@ async function body(request: IncomingMessage): Promise<unknown> {
 function record(value: unknown): Record<string, unknown> | undefined { return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined; }
 function mime(path: string): string { return ({ ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2" } as Record<string, string>)[extname(path)] ?? "application/octet-stream"; }
 
+function revisionHost(host: string | undefined): { chatId: string; revision: number } | undefined {
+  const hostname = host?.split(":")[0]?.toLowerCase();
+  const match = /^([0-9a-f-]+)--([1-9]\d*)\.localhost$/.exec(hostname ?? "");
+  if (!match) return undefined;
+  return { chatId: match[1], revision: Number(match[2]) };
+}
+
+function injectPreviewRuntime(source: string, runtime: string, baseHref?: string): string {
+  const base = baseHref ? `<base href="${baseHref}">` : "";
+  let html = source;
+  if (base) {
+    if (/<head\s*>/i.test(html)) html = html.replace(/<head\s*>/i, `<head>${base}`);
+    else if (/<html[^>]*>/i.test(html)) html = html.replace(/<html[^>]*>/i, (tag) => `${tag}<head>${base}</head>`);
+    else html = `<!doctype html><html><head>${base}</head><body>${html}</body></html>`;
+  }
+  return /<\/body\s*>/i.test(html) ? html.replace(/<\/body\s*>/i, `${runtime}</body>`) : `${html}${runtime}`;
+}
+
 /** Node HTTP boundary. It owns disk, SQLite, and provider adapters; never the browser. */
 export function createApiServer(options: ApiOptions) {
   const storage = options.storage ?? new SiteBuilderStorage(join(options.dataDirectory, "site-builder.sqlite"));
   const projects = new AgenticProjectService(join(options.dataDirectory, "chat-projects"), storage);
+  const servePreview = async (response: ServerResponse, chatId: string, revision: number, pageOrAsset: string | undefined, rest: string[], baseHref?: string): Promise<void> => {
+    const base = projects.revisionDirectory(chatId, revision);
+    const active = storage.listRevisions(chatId).find((item) => item.revision === revision);
+    if (!active || !Number.isSafeInteger(revision) || revision < 1) return json(response, 404, { error: "Preview revision not found" });
+    if (pageOrAsset === "assets" || pageOrAsset === "styles") {
+      const relativePath = [pageOrAsset, ...rest].join("/");
+      const target = resolve(base, relativePath);
+      if (!target.startsWith(resolve(base) + "/")) return json(response, 400, { error: "Unsafe path" });
+      const content = await readFile(target);
+      response.writeHead(200, { "content-type": mime(target), "cache-control": "private, max-age=60" });
+      response.end(content);
+      return;
+    }
+    const requestedPath = `/${[pageOrAsset, ...rest].join("/")}`;
+    const page = active.manifest.pages.find((candidate) => candidate.id === pageOrAsset || candidate.path === requestedPath)
+      ?? (pageOrAsset === undefined ? active.manifest.pages.find((candidate) => candidate.id === active.manifest.entryPageId) : undefined);
+    if (!page) return json(response, 404, { error: "Preview page not found" });
+    const source = await readFile(join(base, page.file), "utf8");
+    const nonce = createHash("sha256").update(randomUUID()).digest("base64");
+    const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: active.manifest.theme })}</script>`;
+    const html = injectPreviewRuntime(source, runtime, baseHref);
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-${nonce}'; base-uri 'self'; form-action 'none'` });
+    response.end(html);
+  };
   const server = createServer(async (request, response) => {
     const requestOrigin = request.headers.origin;
     const allowedOrigin = requestOrigin === options.builderOrigin || /^http:\/\/localhost:\d+$/.test(requestOrigin ?? "")
@@ -44,6 +86,10 @@ export function createApiServer(options: ApiOptions) {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
     try {
+      const hostedRevision = revisionHost(request.headers.host);
+      if (hostedRevision && request.method === "GET") {
+        return servePreview(response, hostedRevision.chatId, hostedRevision.revision, parts[0], parts.slice(1));
+      }
       if (request.method === "GET" && url.pathname === "/health") return json(response, 200, { ok: true });
       if (request.method === "GET" && url.pathname === "/api/chats") return json(response, 200, storage.listChats());
       if (request.method === "POST" && url.pathname === "/api/chats") {
@@ -92,28 +138,11 @@ export function createApiServer(options: ApiOptions) {
         }
         return response.end();
       }
-      // /preview/:chatId/:revision/:pageId or /preview/:chatId/:revision/assets/...
+      // Legacy path fallback. Local previews use <chat-id>--<revision>.localhost.
       if (parts[0] === "preview" && parts.length >= 4 && request.method === "GET") {
         const [_, chatId, revisionPart, pageOrAsset, ...rest] = parts;
         const revision = Number(revisionPart);
-        const base = projects.revisionDirectory(chatId, revision);
-        const active = storage.listRevisions(chatId).find((item) => item.revision === revision);
-        if (!active || !Number.isSafeInteger(revision)) return json(response, 404, { error: "Preview revision not found" });
-        if (pageOrAsset === "assets" || pageOrAsset === "styles") {
-          const relativePath = [pageOrAsset, ...rest].join("/");
-          const target = resolve(base, relativePath);
-          if (!target.startsWith(resolve(base) + "/")) return json(response, 400, { error: "Unsafe path" });
-          const content = await readFile(target);
-          response.writeHead(200, { "content-type": mime(target), "cache-control": "private, max-age=60" }); return response.end(content);
-        }
-        const page = active.manifest.pages.find((candidate) => candidate.id === pageOrAsset);
-        if (!page) return json(response, 404, { error: "Preview page not found" });
-        const source = await readFile(join(base, page.file), "utf8");
-        const nonce = createHash("sha256").update(randomUUID()).digest("base64");
-        const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: active.manifest.theme })}</script>`;
-        const html = source.replace(/<\/body\s*>/i, `${runtime}</body>`).replace(/<head\s*>/i, `<head><base href="/preview/${encodeURIComponent(chatId)}/${revision}/">`);
-        response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'` });
-        return response.end(html.includes(runtime) ? html : `${html}${runtime}`);
+        return servePreview(response, chatId, revision, pageOrAsset, rest, `/preview/${encodeURIComponent(chatId)}/${revision}/`);
       }
       return json(response, 404, { error: "Not found" });
     } catch (error) {

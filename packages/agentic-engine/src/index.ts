@@ -28,10 +28,15 @@ manifest.json is mandatory and must be JSON matching this exact shape (with your
 {"version":1,"name":"Ember","entryPageId":"home","pages":[{"id":"home","path":"/","title":"Home","file":"pages/home.html"}]}
 Every page entry must have string id, path, title, and a file exactly matching pages/<filename>.html. entryPageId must equal one page id. Do not add manifest fields other than version, name, entryPageId, pages, and optional theme. Create every listed HTML file.
 
-Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers. Never write scripts, inline event handlers, iframes, object, or embed elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
+Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers. Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
 
 /** Server-only Agent SDK adapter, constrained to the staged project. */
 export class ClaudeAgentRunner implements AgentRunner {
+  // Each turn stages into a fresh directory (see AgenticProjectService.createStaging),
+  // so the only continuity a chat has across turns is this session id — without
+  // it every prompt starts a cold Claude session with no memory of prior turns.
+  private readonly sessionIds = new Map<string, string>();
+
   constructor(private readonly apiKey: string, private readonly model?: string) {}
 
   async *run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }> {
@@ -39,6 +44,7 @@ export class ClaudeAgentRunner implements AgentRunner {
     const abort = () => abortController.abort();
     request.signal?.addEventListener("abort", abort, { once: true });
     try {
+      const resume = this.sessionIds.get(request.chatId);
       const options: Options = {
         abortController,
         cwd: request.projectDir,
@@ -52,15 +58,19 @@ export class ClaudeAgentRunner implements AgentRunner {
         strictMcpConfig: true,
         systemPrompt: { type: "preset", preset: "claude_code", append: AGENT_SYSTEM_PROMPT },
         env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: "fe-site-builder" },
+        ...(resume ? { resume } : {}),
       };
       for await (const event of query({ prompt: request.prompt, options })) {
         if (event.type === "assistant") {
+          this.sessionIds.set(request.chatId, event.session_id);
           const text = event.message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
           if (text) yield { type: "message", text };
         } else if (event.type === "result") {
+          this.sessionIds.set(request.chatId, event.session_id);
           if (event.subtype !== "success") throw new Error(event.errors.join("\n") || "Claude generation failed.");
           yield { type: "status", text: "Validating generated project" };
         } else if (event.type === "system" && event.subtype === "init") {
+          this.sessionIds.set(request.chatId, event.session_id);
           yield { type: "status", text: "Claude is planning the site" };
         }
       }
@@ -94,7 +104,7 @@ export async function validateStaticProject(directory: string): Promise<AgenticM
   for (const page of parsed.pages) {
     if (!files.includes(page.file)) throw new ProjectValidationError(`Manifest references missing page ${page.file}.`);
     const html = await readFile(join(directory, page.file), "utf8");
-    if (/<script\b|\bon\w+\s*=|<iframe\b|<object\b|<embed\b/i.test(html)) throw new ProjectValidationError(`${page.file} contains executable or embedded content.`);
+    if (/<script\b|\bon\w+\s*=|<iframe\b|<object\b|<embed\b|<base\b/i.test(html)) throw new ProjectValidationError(`${page.file} contains executable, embedded, or base content.`);
     if (!/data-builder-id\s*=\s*["'][A-Za-z0-9_-]+["']/i.test(html)) throw new ProjectValidationError(`${page.file} must include at least one stable data-builder-id.`);
   }
   return parsed;
@@ -131,6 +141,27 @@ function applyMoveCommand(html: string, command: Extract<EditorCommand, { type: 
     else target.append(node);
   }
   return $.html();
+}
+
+function applyStyleChanges(html: string, ids: string[], changes: Array<[string, string]>): string {
+  if (!ids.length) throw new Error("Select at least one element to style.");
+  const $ = load(html, { xmlMode: false });
+  for (const id of ids) {
+    const node = nodeByBuilderId($, id);
+    if (!node.length) throw new Error(`Selected element ${id} no longer exists.`);
+    const existing = node.attr("style")?.trim().replace(/;?$/, ";");
+    node.attr("style", `${existing ? `${existing} ` : ""}${changes.map(([property, value]) => `${property}: ${value};`).join(" ")}`);
+  }
+  return $.html();
+}
+
+function assertFreeformTarget(html: string, id: string): void {
+  const $ = load(html, { xmlMode: false });
+  const node = nodeByBuilderId($, id);
+  if (!node.length) throw new Error("Selected element no longer exists.");
+  if (!node.parents("[data-builder-layout='freeform']").length) {
+    throw new Error("Freeform positioning is only available inside a data-builder-layout=\"freeform\" container.");
+  }
 }
 
 /** A filesystem project transaction: copy active -> stage -> validate -> atomic rename -> SQLite promotion. */
@@ -185,19 +216,18 @@ export class AgenticProjectService {
       await writeFile(filename, applyMoveCommand(html, command));
       return this.promoteStaging(chatId, path, baseRevision, "editor");
     }
-    const id = command.type === "set-style" ? command.ids[0] : command.id;
-    const changes = command.type === "set-style"
-      ? [[command.property, command.value]]
-      : [[`--builder-${command.breakpoint}-x`, command.x], [`--builder-${command.breakpoint}-y`, command.y], ...(command.width ? [[`--builder-${command.breakpoint}-width`, command.width]] : []), ...(command.height ? [[`--builder-${command.breakpoint}-height`, command.height]] : [])];
+    if (command.type === "set-freeform-position") assertFreeformTarget(html, command.id);
+    const ids = command.type === "set-style" ? command.ids : [command.id];
+    let changes: Array<[string, string]>;
+    if (command.type === "set-style") {
+      changes = [[command.property, command.value]];
+    } else {
+      changes = [[`--builder-${command.breakpoint}-x`, command.x], [`--builder-${command.breakpoint}-y`, command.y]];
+      if (command.width) changes.push([`--builder-${command.breakpoint}-width`, command.width]);
+      if (command.height) changes.push([`--builder-${command.breakpoint}-height`, command.height]);
+    }
     if (changes.some(([property, value]) => !/^[A-Za-z][A-Za-z0-9-]*$|^--builder-[a-z-]+$/.test(property) || /[;{}<>]/.test(value))) throw new Error("Unsafe style edit.");
-    const node = new RegExp(`(<[A-Za-z][^>]*data-builder-id=["']${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'][^>]*)(>)`, "i");
-    if (!node.test(html)) { await rm(path, { recursive: true, force: true }); throw new Error("Selected element no longer exists."); }
-    html = html.replace(node, (_whole, opening: string, close: string) => {
-      const style = /\sstyle=["']([^"']*)["']/.exec(opening);
-      const next = `${style?.[1] ? `${style[1].trim().replace(/;?$/, ";")} ` : ""}${changes.map(([property, value]) => `${property}: ${value};`).join(" ")}`;
-      return `${style ? opening.replace(style[0], ` style="${next}"`) : `${opening} style="${next}"`}${close}`;
-    });
-    await writeFile(filename, html);
+    await writeFile(filename, applyStyleChanges(html, ids, changes));
     return this.promoteStaging(chatId, path, baseRevision, "editor");
   }
 }

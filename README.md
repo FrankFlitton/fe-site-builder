@@ -3,16 +3,19 @@
 ## Agentic HTML preview (development)
 
 The structured builder remains available by default. The `Agentic HTML` mode
-renders only promoted static project revisions from the API. Start both local
-services from the repository root:
+renders only promoted static project revisions from the API. Start the local
+app, API, and revision-host services from the repository root:
 
 ```bash
 npm run dev
 ```
 
 The API stores its SQLite database and revisioned projects under `data/`
-(ignored by Git). Set `BUILDER_ORIGIN` when the Vite origin differs from
-`http://localhost:5173`.
+(ignored by Git). The preview host serves each immutable revision at
+`http://<chat-id>--<revision>.localhost:8788/`, forwarding only to the local
+API. Set `BUILDER_ORIGIN` when the Vite origin differs from
+`http://localhost:5173`. `PREVIEW_HOST_PORT`, `PREVIEW_API_ORIGIN`, and
+`VITE_PREVIEW_ORIGIN` can override the default preview-host arrangement.
 
 To enable Agentic HTML generation, add `ANTHROPIC_API_KEY` to the root `.env`.
 Optionally set `CLAUDE_AGENT_MODEL` (the default is `haiku`). The API starts the
@@ -71,8 +74,10 @@ variable, which *would* get inlined into the client bundle.
 npm run dev
 ```
 
-Opens the app at `http://localhost:5173` (or the next free port). That's
-it — install, add the key, run dev.
+Starts the colored local-stack log for the app at `http://localhost:5173`, the
+API at `http://localhost:8787`, and revision previews at
+`http://<chat-id>--<revision>.localhost:8788`. That's it — install, add the
+key, run dev.
 
 ## Other scripts (all run from the repo root)
 
@@ -85,6 +90,8 @@ npm run build       # production build of apps/site-builder
 ## Project structure
 
 ```
+apps/api/                # API, SQLite, revision validation, agent adapter
+apps/preview-host/       # local revision-origin proxy (`*.localhost:8788`)
 apps/site-builder/       # the Vite + React + TypeScript app
   server/                 # Vite dev-server middleware: LLM proxy, stock-photo search
   src/

@@ -12,6 +12,7 @@ function closestBuilderNode(target: EventTarget | null): HTMLElement | null {
 
 /** Installs the sole allowed executable behavior in agent-authored previews. */
 export function installPreviewRuntime(options: RuntimeOptions): () => void {
+  const selection = new Set<string>();
   for (const [token, value] of Object.entries(options.theme ?? {})) {
     if (/^--[A-Za-z0-9-_]+$/.test(token)) document.documentElement.style.setProperty(token, value);
   }
@@ -36,7 +37,15 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     const node = closestBuilderNode(event.target);
     if (node) {
       event.preventDefault();
-      post(options, { type: "sitebuilder:select", ids: [node.dataset.builderId!] });
+      const id = node.dataset.builderId!;
+      if (event.shiftKey || event.metaKey || event.ctrlKey) {
+        if (selection.has(id)) selection.delete(id);
+        else selection.add(id);
+      } else {
+        selection.clear();
+        selection.add(id);
+      }
+      post(options, { type: "sitebuilder:select", ids: [...selection] });
     }
   };
   document.addEventListener("click", onClick, true);
@@ -53,5 +62,5 @@ export function acceptPreviewMessage(event: MessageEvent, frame: HTMLIFrameEleme
 export function previewRuntimeSource(options: RuntimeOptions): string {
   const encoded = JSON.stringify(options).replace(/</g, "\\u003c");
   // Keep this self-contained: serialized code must not retain module closures.
-  return `(()=>{const o=${encoded};const post=e=>parent.postMessage(e,o.parentOrigin);for(const[k,v]of Object.entries(o.theme||{})){if(/^--[A-Za-z0-9-_]+$/.test(k))document.documentElement.style.setProperty(k,v)}document.documentElement.dataset.sitebuilderRuntime="ready";post({type:"sitebuilder:ready",pageId:o.pageId});document.addEventListener("click",e=>{const nav=e.target instanceof Element?e.target.closest("[data-sitebuilder-page]"):null;if(nav&&nav.dataset.sitebuilderPage){e.preventDefault();post({type:"sitebuilder:navigate",pageId:nav.dataset.sitebuilderPage});return}const form=e.target instanceof Element?e.target.closest("form[data-sitebuilder-form]"):null;if(form){e.preventDefault();const values={};new FormData(form).forEach((v,k)=>{values[k]=typeof v==="string"?v:v.name});post({type:"sitebuilder:form-submit",formId:form.dataset.sitebuilderForm||form.id||"form",values});return}const node=e.target instanceof Element?e.target.closest("[data-builder-id]"):null;if(node){e.preventDefault();post({type:"sitebuilder:select",ids:[node.dataset.builderId]})}},true)})();`;
+  return `(()=>{const o=${encoded};const post=e=>parent.postMessage(e,o.parentOrigin);const selected=new Set;for(const[k,v]of Object.entries(o.theme||{})){if(/^--[A-Za-z0-9-_]+$/.test(k))document.documentElement.style.setProperty(k,v)}document.documentElement.dataset.sitebuilderRuntime="ready";post({type:"sitebuilder:ready",pageId:o.pageId});document.addEventListener("click",e=>{const nav=e.target instanceof Element?e.target.closest("[data-sitebuilder-page]"):null;if(nav&&nav.dataset.sitebuilderPage){e.preventDefault();post({type:"sitebuilder:navigate",pageId:nav.dataset.sitebuilderPage});return}const form=e.target instanceof Element?e.target.closest("form[data-sitebuilder-form]"):null;if(form){e.preventDefault();const values={};new FormData(form).forEach((v,k)=>{values[k]=typeof v==="string"?v:v.name});post({type:"sitebuilder:form-submit",formId:form.dataset.sitebuilderForm||form.id||"form",values});return}const node=e.target instanceof Element?e.target.closest("[data-builder-id]"):null;if(node){e.preventDefault();const id=node.dataset.builderId;if(e.shiftKey||e.metaKey||e.ctrlKey){selected.has(id)?selected.delete(id):selected.add(id)}else{selected.clear();selected.add(id)}post({type:"sitebuilder:select",ids:[...selected]})}},true)})();`;
 }
