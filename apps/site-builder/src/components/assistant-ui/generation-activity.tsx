@@ -22,15 +22,16 @@ function matrixState(event: GenerationEvent): DotMatrixState {
 }
 
 function EventIcon({ type }: Pick<GenerationEvent, "type">) {
-  if (type === "section") return <PanelsTopLeftIcon className="size-3.5" />;
-  if (type === "theme") return <PaletteIcon className="size-3.5" />;
-  if (type === "brand") return <TagIcon className="size-3.5" />;
-  if (type === "tool") return <WrenchIcon className="size-3.5" />;
+  const testId = `generation-activity-icon-${type}`;
+  if (type === "section") return <PanelsTopLeftIcon className="size-3.5" data-testid={testId} />;
+  if (type === "theme") return <PaletteIcon className="size-3.5" data-testid={testId} />;
+  if (type === "brand") return <TagIcon className="size-3.5" data-testid={testId} />;
+  if (type === "tool") return <WrenchIcon className="size-3.5" data-testid={testId} />;
   // Agent lifecycle/orchestration steps (e.g. "Claude is planning the
   // site") — a distinct glyph from the wrench used for an actual tool
   // invocation, but from the same "operational, not abstract" family
   // rather than the plain pulsing dot matrix alone.
-  if (type === "status") return <TerminalIcon className="size-3.5" />;
+  if (type === "status") return <TerminalIcon className="size-3.5" data-testid={testId} />;
   return null;
 }
 
@@ -51,7 +52,7 @@ export function GenerationActivity({ events }: { events?: GenerationEvent[] }) {
             className="group/generation-activity text-muted-foreground hover:text-foreground flex w-full items-center justify-start gap-2 py-1 text-left text-sm transition-colors"
           >
             {event.status === "complete" ? (
-              <CheckIcon className="size-4 shrink-0 text-emerald-500" aria-hidden />
+              <CheckIcon className="size-4 shrink-0 text-emerald-500" aria-hidden data-testid="generation-activity-complete-icon" />
             ) : (
               <DotMatrix state={matrixState(event)} label={event.label} />
             )}

@@ -22,22 +22,18 @@ describe("GenerationActivity", () => {
   });
 
   it("shows a checkmark and a terminal icon once a status row completes, not the dot matrix", () => {
-    const { container } = render(
-      <GenerationActivity events={[event({ status: "complete", label: "Response ready" })]} />,
-    );
+    render(<GenerationActivity events={[event({ status: "complete", label: "Response ready" })]} />);
 
     expect(screen.getByText("Response ready")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(container.querySelector(".lucide-check")).toBeInTheDocument();
-    expect(container.querySelector(".lucide-terminal")).toBeInTheDocument();
+    expect(screen.getByTestId("generation-activity-complete-icon")).toBeInTheDocument();
+    expect(screen.getByTestId("generation-activity-icon-status")).toBeInTheDocument();
   });
 
   it("shows a wrench icon for a completed tool-call row", () => {
-    const { container } = render(
-      <GenerationActivity events={[event({ type: "tool", status: "complete", label: "Used tool: Read" })]} />,
-    );
+    render(<GenerationActivity events={[event({ type: "tool", status: "complete", label: "Used tool: Read" })]} />);
 
-    expect(container.querySelector(".lucide-wrench")).toBeInTheDocument();
+    expect(screen.getByTestId("generation-activity-icon-tool")).toBeInTheDocument();
   });
 
   it("keeps the red dot matrix for an errored row instead of a checkmark", () => {

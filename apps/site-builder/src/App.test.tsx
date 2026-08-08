@@ -244,7 +244,7 @@ describe("App", () => {
     await screen.findByText("Original draft.");
     await user.click(screen.getByRole("button", { name: "Edit" }));
 
-    const editInput = document.querySelector<HTMLTextAreaElement>(".aui-edit-composer-input")!;
+    const editInput = screen.getByTestId("edit-composer-input");
     await user.clear(editInput);
     await user.type(editInput, "Build the edited hero");
     await user.click(screen.getByRole("button", { name: "Update" }));

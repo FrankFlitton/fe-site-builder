@@ -206,6 +206,60 @@ the agentic path.
   `runGeneration.ts` for why: that's exactly the kind of async-plus-retry
   logic where subtle bugs hide, and it wasn't testable until extracted
   out of the component that originally contained it.
+- **Prefer `data-testid` over DOM-structure selectors when writing or
+  updating component tests**, wherever a stable id can reasonably be added
+  to the component. A CSS class, tag name, or DOM-position selector breaks
+  on a styling or markup change that has nothing to do with the behavior
+  under test; a `data-testid` only breaks when the element it names is
+  actually gone. Text-content selectors (`getByText`) are fine for content
+  that's part of the contract being tested (an error message, a label) but
+  are the wrong tool for locating structural/layout elements, and are
+  outright fragile against anything LLM-generated or otherwise
+  non-deterministic (generated section copy, agent-authored HTML) — don't
+  assert on exact generated text there; assert on structure/ids/counts
+  instead.
+
+## Code quality conventions
+
+Established by a repo-wide code-quality pass (see `git log --grep=encapsulation`);
+apply the same shape when a file or duplication problem looks like this again,
+rather than re-deriving an approach from scratch.
+
+- **When a file accumulates unrelated concerns, split it into sibling
+  modules, not a bigger file.** A route handler that's grown a validator, a
+  DOM-decoration algorithm, and an MCP tool adapter side by side is the
+  signal — not a line-count threshold. See `apps/api/src/{http,preview,constants}.ts`
+  + `routes/*.ts`, `packages/agentic-engine/src/{pexels,validator,claudeAgentRunner,
+  systemPrompt,builderIds,editorCommands,agenticProjectService}.ts`, and
+  `apps/site-builder/src/components/assistant-ui/thread/` (split from a single
+  1019-line `thread.tsx`) for the pattern: one file per concern, a thin
+  `index.ts`/entry file that composes them and re-exports the public surface,
+  so external imports (e.g. `@/components/assistant-ui/thread`) don't change.
+- **Constants get their own `constants.ts` per service/package** — magic
+  regexes, MIME tables, retry counts, port/origin defaults, tool allow-lists.
+  Keep large text blobs (an LLM system prompt) in their own file instead
+  (e.g. `packages/agentic-engine/src/systemPrompt.ts`) rather than crowding
+  `constants.ts` with a paragraph of prose.
+- **Extract pure helpers out of components/handlers into `lib/` (or a
+  package-local equivalent) so they're unit-testable in isolation** — this is
+  the same reasoning as `runGeneration.ts` in Testing conventions below, just
+  applied proactively instead of after a bug. See `apps/site-builder/src/lib/
+  {stream,http,format,image}.ts` and `apps/site-builder/src/chat/
+  {agenticActivity,convertMessage,marketingBrief}.ts`, each pulled out of a
+  component that used to define them inline, each now with its own test file.
+- **Dedup logic that's genuinely shared by importing it from one place —
+  packages/schema for anything both structured- and agentic-path code needs
+  — rather than copy-pasting.** But don't force an import where a real
+  constraint blocks it: `packages/preview-runtime`'s `installPreviewRuntime`
+  is serialized via `.toString()` (see its docstring) and must stay
+  self-contained, so its builder-ID hash is a deliberate inline duplicate of
+  `packages/schema/src/builderIds.ts`, guarded by a parity test in both
+  packages instead of silently drifting. For duplication *across* independent
+  server processes with no natural shared package between them (`apps/api`,
+  `apps/site-builder/server`, `apps/preview-host` all reimplement small
+  `http` boilerplate), keep one copy per service with consistent naming
+  rather than introducing a shared package for a handful of lines — see
+  Workstream 1 of the refactor for the specific call.
 
 ## Working in this repo specifically
 

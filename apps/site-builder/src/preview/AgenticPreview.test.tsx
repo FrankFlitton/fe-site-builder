@@ -55,7 +55,6 @@ describe("AgenticPreview promotion handoff", () => {
     });
 
     const toolbar = screen.getByRole("toolbar", { name: "Edit selected elements" });
-    expect(toolbar).toHaveClass("w-fit");
     expect(toolbar).not.toHaveTextContent("#featured-card-text");
     expect(toolbar).not.toHaveTextContent("Drag to reorder");
     expect(toolbar).not.toHaveTextContent("unsaved");
