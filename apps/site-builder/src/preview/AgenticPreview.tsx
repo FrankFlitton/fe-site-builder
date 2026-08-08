@@ -33,9 +33,13 @@ export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
   const [targetId, setTargetId] = useState<string>();
   const [isSaving, setIsSaving] = useState(false);
   const [editorError, setEditorError] = useState<string>();
+  const [reloadKey, setReloadKey] = useState(0);
   const revision = artifact?.activeRevision;
   const page = artifact?.revisions.find((item) => item.revision === revision)?.manifest.pages.find((item) => item.id === pageId);
-  const src = useMemo(() => chatId && revision && page ? previewUrl(chatId, revision, page.id) : undefined, [chatId, page, revision]);
+  const src = useMemo(() => {
+    if (!chatId || !revision || !page) return undefined;
+    return `${previewUrl(chatId, revision, page.id)}?reload=${reloadKey}`;
+  }, [chatId, page, reloadKey, revision]);
   const movableIds = selection.filter((id) => id !== targetId);
   const clearEditorSelection = () => {
     setSelection([]);
@@ -123,6 +127,7 @@ export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
     <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-background/90 p-2 text-xs">
       <button type="button" disabled={!selection.length || isSaving} onClick={() => setTargetId(selection[0])} className="rounded border border-border px-2 py-1 disabled:opacity-50">Set move target</button>
       <button type="button" disabled={!selection.length || isSaving} onClick={clearEditorSelection} className="rounded border border-border px-2 py-1 disabled:opacity-50">Clear</button>
+      <button type="button" disabled={isSaving} onClick={() => setReloadKey((value) => value + 1)} className="rounded border border-border px-2 py-1 disabled:opacity-50">Reload preview</button>
       <button type="button" disabled={!selection.length || isSaving} onClick={() => document.dispatchEvent(new CustomEvent("sitebuilder:agentic-reference", { detail: { pageId: page.id, pageTitle: page.title, ids: selection } }))} className="rounded border border-border px-2 py-1 disabled:opacity-50">Ask AI</button>
       <span className="text-muted-foreground">{targetId ? `Target: ${targetId}` : "Drag blocks directly, or use a target for exact placement."}</span>
       <button type="button" disabled={!targetId || !movableIds.length || isSaving} onClick={() => void applyCommand({ type: "move", ids: movableIds, targetId: targetId!, position: "before" })} className="rounded border border-border px-2 py-1 disabled:opacity-50">Before</button>

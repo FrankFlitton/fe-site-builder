@@ -1,4 +1,4 @@
-export type GenerationEventType = "status" | "section" | "theme" | "brand";
+export type GenerationEventType = "status" | "section" | "theme" | "brand" | "reasoning" | "tool";
 export type GenerationEventStatus = "running" | "complete" | "error";
 
 /** A visible, persisted record of work applied during one assistant turn. */

@@ -97,8 +97,20 @@ export async function runGeneration(
             if (deps.allowedSectionId && item.node.id !== deps.allowedSectionId) continue;
             sawPageUpdateThisAttempt = true;
             const existingIndex = sections.findIndex((s) => s.id === item.node.id);
-            if (existingIndex === -1) sections.push(item.node);
-            else sections[existingIndex] = item.node;
+            if (existingIndex === -1) {
+              // A brand-new section always lands at the end of the local
+              // array by default (it's simply pushed as the stream reaches
+              // it), regardless of where the model intended it in the page.
+              // An existing footer must stay last, so insert ahead of it
+              // rather than after — otherwise every newly added section
+              // (testimonials, FAQ, whatever) would push the footer out of
+              // its structural position at the bottom of the page.
+              const footerIndex = sections.findIndex((s) => s.kind === "footer");
+              if (footerIndex === -1) sections.push(item.node);
+              else sections.splice(footerIndex, 0, item.node);
+            } else {
+              sections[existingIndex] = item.node;
+            }
             deps.applySections([...sections]);
             deps.onActivity?.({
               type: "section",

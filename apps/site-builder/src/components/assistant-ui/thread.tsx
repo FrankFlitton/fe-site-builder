@@ -740,6 +740,17 @@ const AssistantMessage: FC = () => {
       ? state.sessions[state.activeSessionId]?.messages.find((message) => message.id === messageId)?.generationEvents
       : undefined,
   );
+  const messageContent = useSessionsStore(
+    (state) => state.activeSessionId
+      ? state.sessions[state.activeSessionId]?.messages.find((message) => message.id === messageId)?.content
+      : undefined,
+  );
+  // The activity row is the loading UI. Never show the storage placeholder as
+  // a regular assistant response (or alongside assistant-ui's text cursor),
+  // otherwise an in-progress HTML-agent turn reads as a frozen "Thinking…"
+  // message beneath the actual status.
+  const isLoadingPlaceholder = messageContent === "Thinking…"
+    && generationEvents?.some((event) => event.status === "running");
 
   const ACTION_BAR_PT = "pt-1.5";
   // Keep the action bar inside the contained root's paint box, then cancel its reserved space in flow.
@@ -797,7 +808,7 @@ const AssistantMessage: FC = () => {
                 );
               }
               case "text":
-                return <MarkdownText />;
+                return isLoadingPlaceholder ? null : <MarkdownText />;
               case "reasoning":
                 return <Reasoning {...part} />;
               case "tool-call":
@@ -805,6 +816,7 @@ const AssistantMessage: FC = () => {
               case "data":
                 return part.dataRendererUI;
               case "indicator":
+                if (isLoadingPlaceholder) return null;
                 return (
                   <span
                     data-slot="aui_assistant-message-indicator"

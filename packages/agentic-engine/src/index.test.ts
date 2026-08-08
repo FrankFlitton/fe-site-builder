@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgenticProjectService, validateStaticProject, ProjectValidationError, ClaudeAgentRunner } from "./index";
+import { AgenticProjectService, validateStaticProject, ProjectValidationError, ClaudeAgentRunner, checkPageContent } from "./index";
 import { SiteBuilderStorage } from "@fe-site-builder/storage";
 
 const sdkMock = vi.hoisted(() => ({
@@ -141,7 +141,7 @@ describe("ClaudeAgentRunner session continuity", () => {
     expect(queryMock.mock.calls[0][0].prompt).toContain('"brand":"Ember"');
   });
 
-  it("exposes only the configured Pexels MCP search tool", async () => {
+  it("exposes only the configured Pexels MCP search tool, plus the always-on validator tool", async () => {
     queryMock.mockReset();
     queryMock.mockImplementationOnce(() => sessionEvents("session-pexels"));
     const runner = new ClaudeAgentRunner("test-key", "haiku", "pexels-key");
@@ -150,9 +150,55 @@ describe("ClaudeAgentRunner session continuity", () => {
 
     const options = queryMock.mock.calls[0][0].options;
     expect(options.allowedTools).toContain("mcp__pexels__search_stock_photos");
+    expect(options.allowedTools).toContain("mcp__validator__check_page_html");
     expect(options.mcpServers?.pexels).toBeDefined();
-    expect(options.plugins).toEqual([expect.objectContaining({ type: "local", skipMcpDiscovery: true })]);
-    expect(options.skills).toEqual(["frontend-design:frontend-design"]);
+    expect(options.mcpServers?.validator).toBeDefined();
+    expect(options.plugins).toEqual([
+      expect.objectContaining({ type: "local", skipMcpDiscovery: true }),
+      expect.objectContaining({ type: "local", skipMcpDiscovery: true }),
+    ]);
+    expect(options.skills).toEqual(["frontend-design:frontend-design", "site-validator:site-validator"]);
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["Bash", "WebFetch", "WebSearch"]));
+  });
+
+  it("exposes the validator tool even without a Pexels key configured", async () => {
+    queryMock.mockReset();
+    queryMock.mockImplementationOnce(() => sessionEvents("session-no-pexels"));
+    const runner = new ClaudeAgentRunner("test-key");
+
+    for await (const event of runner.run({ prompt: "build a site", projectDir: "/tmp/no-pexels", chatId: "chat-no-pexels", revision: 1 })) void event;
+
+    const options = queryMock.mock.calls[0][0].options;
+    expect(options.allowedTools).toContain("mcp__validator__check_page_html");
+    expect(options.allowedTools).not.toContain("mcp__pexels__search_stock_photos");
+    expect(options.mcpServers?.validator).toBeDefined();
+    expect(options.mcpServers?.pexels).toBeUndefined();
+  });
+});
+
+describe("checkPageContent", () => {
+  it("rejects a script tag", () => {
+    expect(checkPageContent('<main data-builder-id="hero"><script>alert(1)</script></main>')).toEqual({
+      ok: false,
+      reason: expect.stringContaining("executable"),
+    });
+  });
+
+  it("rejects an inline event handler", () => {
+    expect(checkPageContent('<button data-builder-id="cta" onclick="doThing()">Go</button>')).toEqual({
+      ok: false,
+      reason: expect.stringContaining("executable"),
+    });
+  });
+
+  it("rejects a page missing a data-builder-id", () => {
+    expect(checkPageContent("<main><p>No ids here</p></main>")).toEqual({
+      ok: false,
+      reason: expect.stringContaining("data-builder-id"),
+    });
+  });
+
+  it("accepts a clean page with a data-builder-id", () => {
+    expect(checkPageContent('<main data-builder-id="hero"><p>Hello</p></main>')).toEqual({ ok: true });
   });
 });

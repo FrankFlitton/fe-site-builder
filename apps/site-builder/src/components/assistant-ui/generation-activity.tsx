@@ -1,11 +1,14 @@
 "use client";
 
 import {
+  BrainCircuitIcon,
   CheckIcon,
   ChevronDownIcon,
   PaletteIcon,
   PanelsTopLeftIcon,
   TagIcon,
+  TerminalIcon,
+  WrenchIcon,
 } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DotMatrix, type DotMatrixState } from "@/components/assistant-ui/dot-matrix";
@@ -23,6 +26,13 @@ function EventIcon({ type }: Pick<GenerationEvent, "type">) {
   if (type === "section") return <PanelsTopLeftIcon className="size-3.5" />;
   if (type === "theme") return <PaletteIcon className="size-3.5" />;
   if (type === "brand") return <TagIcon className="size-3.5" />;
+  if (type === "reasoning") return <BrainCircuitIcon className="size-3.5" />;
+  if (type === "tool") return <WrenchIcon className="size-3.5" />;
+  // Agent lifecycle/orchestration steps (e.g. "Claude is planning the
+  // site") — a distinct glyph from the wrench used for an actual tool
+  // invocation, but from the same "operational, not abstract" family
+  // rather than the plain pulsing dot matrix alone.
+  if (type === "status") return <TerminalIcon className="size-3.5" />;
   return null;
 }
 
@@ -31,29 +41,27 @@ export function GenerationActivity({ events }: { events?: GenerationEvent[] }) {
   if (!events?.length) return null;
 
   return (
-    <div data-slot="generation-activity" className="mb-2 flex flex-col">
+    <div data-slot="generation-activity" className="mb-2 flex w-full flex-col text-left">
       {events.map((event) => (
-        <Collapsible key={event.id} defaultOpen={event.status === "running"}>
+        <Collapsible key={event.id} defaultOpen={event.status === "running"} className="w-full">
           <CollapsibleTrigger
             data-slot="generation-activity-trigger"
-            className="group/generation-activity text-muted-foreground hover:text-foreground flex w-fit items-center gap-2 py-1 text-sm transition-colors"
+            className="group/generation-activity text-muted-foreground hover:text-foreground flex w-full items-center justify-start gap-2 py-1 text-left text-sm transition-colors"
           >
-            {event.type === "status" ? (
-              <DotMatrix state={matrixState(event)} label={event.label} />
-            ) : event.status === "complete" ? (
+            {event.status === "complete" ? (
               <CheckIcon className="size-4 shrink-0 text-emerald-500" aria-hidden />
             ) : (
               <DotMatrix state={matrixState(event)} label={event.label} />
             )}
             <EventIcon type={event.type} />
-            <span>{event.label}</span>
+            <span className="min-w-0 text-left">{event.label}</span>
             {event.detail && (
               <ChevronDownIcon className="size-3.5 transition-transform group-data-[state=open]/generation-activity:rotate-180" />
             )}
           </CollapsibleTrigger>
           {event.detail && (
             <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down">
-              <div className="ms-6 mb-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground">
+              <div className="ms-6 mb-1 max-w-[calc(100%-1.5rem)] whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2.5 py-2 text-left text-xs text-muted-foreground">
                 {event.detail}
               </div>
             </CollapsibleContent>

@@ -57,12 +57,19 @@ const INITIAL_STATUS = "Thinking…";
 // invalidate on every render when there are none.
 const EMPTY_SUGGESTIONS: { prompt: string }[] = [];
 
-// Generation-activity labels render on one line next to a status dot, so a
-// multi-sentence agent message gets a short label here; the full text still
-// lands in `detail`, which the activity row expands to show.
 function agenticActivityLabel(text: string): string {
   const firstLine = text.split("\n").find((line) => line.trim().length > 0)?.trim() ?? text;
   return firstLine.length > 100 ? `${firstLine.slice(0, 97)}…` : firstLine;
+}
+
+function agenticActivityDetail(input: unknown): string | undefined {
+  if (input === undefined) return undefined;
+  try {
+    const detail = JSON.stringify(input, null, 2);
+    return detail.length > 2_000 ? `${detail.slice(0, 1_997)}…` : detail;
+  } catch {
+    return undefined;
+  }
 }
 
 export function RuntimeProvider({ children }: { children: ReactNode }) {
@@ -151,7 +158,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     const session = useSessionsStore.getState().sessions[sessionId];
     if (!session) return;
     const assistantMessage = addMessage(sessionId, { role: "assistant", content: INITIAL_STATUS });
-    appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "running", label: "Preparing agentic project" });
+    // The activity row is the loading affordance; SDK events below expand it
+    // with collapsible reasoning and tool records rather than chat bubbles.
+    appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "running", label: "Building your site" });
     const controller = new AbortController();
     abortRef.current = controller;
     setIsRunning(true);
@@ -159,12 +168,6 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     try {
       let apiChatId = session.apiChatId;
       if (!apiChatId) {
-        // Route through the activity log, not message.content — a lingering
-        // "Creating a server-backed project…" headline reads as stuck once
-        // later steps have long since appended below it. Keeping content at
-        // INITIAL_STATUS the whole run (same as structured mode) and letting
-        // the log carry all step detail avoids that.
-        appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "complete", label: "Creating a server-backed project" });
         const remote = await apiClient.createChat(session.title, "agentic");
         apiChatId = remote.id;
         setApiChatId(sessionId, apiChatId);
@@ -174,18 +177,32 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       // browser-supplied generation prompt as the source of business facts.
       await apiClient.saveBusinessContext(useBrandStore.getState().profile);
       await apiClient.generate(apiChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
-        if ((event.type === "status" || event.type === "message") && typeof (event.data as { text?: unknown }).text === "string") {
-          const text = (event.data as { text: string }).text;
-          // Every status/message event is a distinct step the agent took, not
-          // a replacement for the last one. appendGenerationEvent is what keeps
-          // the whole run inspectable; message.content must stay untouched here
-          // — updateMessageContent wholesale-replaces it, so calling it per
-          // event would wipe whatever the previous step showed instead of
-          // accumulating a log. (Reverted a second time — see RuntimeProvider
-          // git history/PR discussion if this keeps recurring: another
-          // concurrent edit reintroduced the per-event updateMessageContent
-          // call this comment now warns against.)
-          appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "complete", label: agenticActivityLabel(text), detail: text });
+        const data = event.data as { text?: unknown; name?: unknown; input?: unknown };
+        // The SDK's visible narration, status updates, and tool calls are
+        // durable activity records. They stay separate from the final reply,
+        // so generated-page copy never looks like it is still "thinking".
+        if (event.type === "status" && typeof data.text === "string") {
+          appendGenerationEvent(sessionId, assistantMessage.id, {
+            type: "status",
+            status: "complete",
+            label: agenticActivityLabel(data.text),
+          });
+        }
+        if (event.type === "reasoning" && typeof data.text === "string") {
+          appendGenerationEvent(sessionId, assistantMessage.id, {
+            type: "reasoning",
+            status: "complete",
+            label: agenticActivityLabel(data.text),
+            detail: data.text,
+          });
+        }
+        if (event.type === "tool" && typeof data.name === "string") {
+          appendGenerationEvent(sessionId, assistantMessage.id, {
+            type: "tool",
+            status: "complete",
+            label: `Used tool: ${data.name}`,
+            detail: agenticActivityDetail(data.input),
+          });
         }
         if (event.type === "agentic-revision") {
           void apiClient.getChat(apiChatId).then((remote) => {

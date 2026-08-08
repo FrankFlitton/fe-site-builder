@@ -319,6 +319,36 @@ describe("runGeneration", () => {
     expect(last[0]!.content.headline).toBe("v2");
   });
 
+  it("inserts a newly added section before an existing footer instead of after it", async () => {
+    const { deps, applied, currentSections } = makeDeps({
+      streamChat: fakeStream([
+        { type: "section", node: section("hero") },
+        {
+          type: "section",
+          node: { id: "footer", kind: "footer", variant: "simple", content: { companyName: "Acme" } },
+        },
+        {
+          type: "section",
+          node: {
+            id: "testimonials",
+            kind: "testimonials",
+            variant: "spotlight",
+            content: { items: [{ quote: "Great work.", author: "A. Customer" }] },
+          },
+        },
+      ]),
+    });
+    currentSections.push(
+      section("hero"),
+      { id: "footer", kind: "footer", variant: "simple", content: { companyName: "Acme" } },
+    );
+
+    await runGeneration(new AbortController().signal, deps);
+
+    const last = applied[applied.length - 1]!;
+    expect(last.map((s) => s.id)).toEqual(["hero", "testimonials", "footer"]);
+  });
+
   it("enforces a scoped edit even when the model returns other sections", async () => {
     const { deps, applied, currentSections } = makeDeps({
       allowedSectionId: "hero",

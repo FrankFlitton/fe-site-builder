@@ -2,9 +2,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFile, rm } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { extname, join, resolve } from "node:path";
-import { AgenticProjectService, type AgentRunner } from "@fe-site-builder/agentic-engine";
+import { AgenticProjectService, ProjectValidationError, type AgentRunner } from "@fe-site-builder/agentic-engine";
 import { previewRuntimeSource } from "@fe-site-builder/preview-runtime";
-import { isAgenticManifest, isBrandProfile, isEditorCommand, type GenerationMode } from "@fe-site-builder/schema";
+import { isAgenticManifest, isBrandProfile, isEditorCommand, type AgenticRevision, type GenerationMode } from "@fe-site-builder/schema";
 import { RevisionConflictError, SiteBuilderStorage } from "@fe-site-builder/storage";
 
 type ApiOptions = {
@@ -13,6 +13,11 @@ type ApiOptions = {
   storage?: SiteBuilderStorage;
   agentRunner?: AgentRunner;
 };
+
+// Bounded same-session retries when the agent's final output fails static
+// validation (see the /agentic/generate handler) — a safety net behind the
+// agent's own self-check, not the primary defense against it.
+const AGENTIC_VALIDATION_RETRY_ATTEMPTS = 2;
 
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -137,8 +142,26 @@ export function createApiServer(options: ApiOptions) {
         const send = (event: string, data: unknown) => response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         try {
           const businessContext = storage.getBusinessContext();
-          for await (const event of options.agentRunner.run({ prompt: input.prompt, projectDir: staging.path, chatId: parts[2], revision: staging.baseRevision + 1, businessContext, signal: controller.signal })) send(event.type, event);
-          const revision = await projects.promoteStaging(parts[2], staging.path, staging.baseRevision, "agent");
+          let revision: AgenticRevision | undefined;
+          let prompt = input.prompt;
+          // The agent has its own validator MCP tool and is instructed to
+          // self-check before finishing (see agentic-engine's site-validator
+          // skill), so this loop is a safety net for whatever it still
+          // misses, not the primary defense. Only a validation failure is
+          // worth a same-session retry with the specific error fed back —
+          // any other error (network, abort, a genuine generation failure)
+          // propagates immediately, same as before.
+          for (let attempt = 1; attempt <= AGENTIC_VALIDATION_RETRY_ATTEMPTS; attempt++) {
+            for await (const event of options.agentRunner.run({ prompt, projectDir: staging.path, chatId: parts[2], revision: staging.baseRevision + 1, businessContext, signal: controller.signal })) send(event.type, event);
+            try {
+              revision = await projects.promoteStaging(parts[2], staging.path, staging.baseRevision, "agent");
+              break;
+            } catch (error) {
+              if (!(error instanceof ProjectValidationError) || attempt === AGENTIC_VALIDATION_RETRY_ATTEMPTS) throw error;
+              prompt = `Your last output failed validation: ${error.message}\n\nRead the affected file(s) and fix this specific problem — keep everything else as it was.`;
+              send("status", { text: "That didn't pass validation — fixing it…" });
+            }
+          }
           send("agentic-revision", revision);
         } catch (error) {
           await rm(staging.path, { recursive: true, force: true });

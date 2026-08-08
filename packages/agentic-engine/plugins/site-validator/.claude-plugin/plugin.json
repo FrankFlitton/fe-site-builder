@@ -1,0 +1,7 @@
+{
+  "name": "site-validator",
+  "description": "Content validation rules for generated static pages",
+  "author": {
+    "name": "fe-site-builder"
+  }
+}

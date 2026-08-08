@@ -40,6 +40,22 @@ function generatedPage(node: SectionNode, message: string) {
   ]);
 }
 
+function agenticSseResponse(events: Array<{ type: string; data: unknown }>) {
+  const encoder = new TextEncoder();
+  return {
+    ok: true,
+    body: new ReadableStream({
+      start(controller) {
+        for (const event of events) {
+          controller.enqueue(encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`));
+        }
+        controller.close();
+      },
+    }),
+    json: async () => ({}),
+  };
+}
+
 describe("App", () => {
   it("auto-creates a session on first load and shows it in the sidebar", () => {
     render(<App />);
@@ -118,6 +134,43 @@ describe("App", () => {
     });
   });
 
+  it("renders HTML-agent reasoning and tools as compact inspectable activity", async () => {
+    useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.endsWith("/api/chats")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ id: "agent-chat" }) });
+      }
+      if (url.endsWith("/business-context")) {
+        return Promise.resolve({ ok: true, status: 204, json: async () => ({}) });
+      }
+      if (url.endsWith("/agentic/generate")) {
+        return Promise.resolve(agenticSseResponse([
+          { type: "status", data: { text: "Claude is planning the site" } },
+          { type: "reasoning", data: { text: "I’ll inspect the current page before I start." } },
+          { type: "tool", data: { name: "Read", input: { file_path: "pages/index.html" } } },
+          { type: "agentic-revision", data: { revision: 1 } },
+        ]));
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Generation path" }), "agentic");
+    await user.type(screen.getByRole("textbox", { name: "Message input" }), "Build a bakery site");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(useSessionsStore.getState().sessions[useSessionsStore.getState().activeSessionId!]?.messages.at(-1)?.content)
+        .toBe("Your agentic HTML site is ready to review.");
+    });
+    expect(screen.getByText("Agentic revision ready")).toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Claude is planning the site").at(-1)).toBeInTheDocument();
+    expect(screen.getByText("I’ll inspect the current page before I start.")).toBeInTheDocument();
+    expect(screen.getByText("Used tool: Read")).toBeInTheDocument();
+  });
+
   it("retries an assistant response and replaces its generated page instead of compounding it", async () => {
     useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
     const fetchMock = vi.fn()
@@ -137,7 +190,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Send message" }));
     await screen.findByText("First draft.");
     expect(screen.getByText("Added footer section")).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Response ready" })).toHaveAttribute("data-state", "success");
+    expect(screen.getByText("Response ready")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     await screen.findByText("Retried draft.");

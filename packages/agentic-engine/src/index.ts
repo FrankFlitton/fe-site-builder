@@ -12,7 +12,12 @@ const ALLOWED_FILES = /^(manifest\.json|pages\/[A-Za-z0-9][A-Za-z0-9._-]*\.html|
 export class ProjectValidationError extends Error {}
 
 export type AgentRunRequest = { prompt: string; projectDir: string; chatId: string; revision: number; businessContext?: BrandProfile; signal?: AbortSignal };
-export interface AgentRunner { run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }>; }
+export type AgentRunEvent =
+  | { type: "status"; text: string }
+  // Ordinary model narration only. Extended thinking is never forwarded.
+  | { type: "reasoning"; text: string }
+  | { type: "tool"; name: string; input?: unknown };
+export interface AgentRunner { run(request: AgentRunRequest): AsyncIterable<AgentRunEvent>; }
 
 /** Explicit capability boundary for a future Claude Agent SDK adapter. */
 export const agentSkillCatalog = [
@@ -26,6 +31,10 @@ const BLOCKED_AGENT_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "Agent"];
 // Vendored from Anthropic's official marketplace. The SDK supports explicit
 // local plugin paths, not marketplace installation during an agent run.
 const FRONTEND_DESIGN_PLUGIN = resolve(import.meta.dirname, "../plugins/frontend-design");
+// Our own skill, not vendored — documents the exact rules checkPageContent
+// enforces and tells the agent to self-check via the validator MCP tool
+// before finishing, instead of finding out only when the whole turn fails.
+const SITE_VALIDATOR_PLUGIN = resolve(import.meta.dirname, "../plugins/site-validator");
 const AGENT_SYSTEM_PROMPT = `You are building a static, multi-page website in the current working directory. You may only read, list, search, write, and edit files in this project. Do not use shell, network, browser, package-install, or task/sub-agent tools. Create or update manifest.json, pages/*.html, styles/*.css, and local assets only.
 
 manifest.json is mandatory and must be JSON matching this exact shape (with your own name/pages):
@@ -80,6 +89,36 @@ function pexelsMcpServer(accessKey: string) {
   });
 }
 
+const checkPageHtmlInput = z.object({
+  html: z.string().min(1).max(200_000),
+});
+
+/**
+ * Lets the generating agent self-check a page against the same rules
+ * `validateStaticProject` enforces as the final gate (see `checkPageContent`),
+ * before it ever finishes its turn — catching a stray <script> tag or a
+ * missing data-builder-id itself is much cheaper than failing the whole
+ * turn after the fact and needing an outer retry (see ClaudeAgentRunner.run
+ * and apps/api's generate handler for that fallback).
+ */
+function validatorMcpServer() {
+  return createSdkMcpServer({
+    name: "validator",
+    instructions: "Call check_page_html with a page's full HTML before finishing your turn, for every page file you write or edit. Fix anything it reports — do not guess whether a page passes.",
+    alwaysLoad: true,
+    tools: [tool(
+      "check_page_html",
+      "Checks a page's HTML against the static-project content rules (no script/iframe/object/embed/base elements or inline event handlers; must include a data-builder-id). Call this before finishing any page you write or edit.",
+      checkPageHtmlInput.shape,
+      async (input) => {
+        const result = checkPageContent(input.html);
+        return { content: [{ type: "text", text: result.ok ? "OK: this page passes validation." : `FAIL: ${result.reason}` }] };
+      },
+      { alwaysLoad: true },
+    )],
+  });
+}
+
 /** Server-only Agent SDK adapter, constrained to the staged project. */
 export class ClaudeAgentRunner implements AgentRunner {
   // Each turn stages into a fresh directory (see AgenticProjectService.createStaging),
@@ -89,27 +128,35 @@ export class ClaudeAgentRunner implements AgentRunner {
 
   constructor(private readonly apiKey: string, private readonly model?: string, private readonly pexelsApiKey?: string) {}
 
-  async *run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }> {
+  async *run(request: AgentRunRequest): AsyncIterable<AgentRunEvent> {
     const abortController = new AbortController();
     const abort = () => abortController.abort();
     request.signal?.addEventListener("abort", abort, { once: true });
     try {
       const resume = this.sessionIds.get(request.chatId);
       const pexels = this.pexelsApiKey ? pexelsMcpServer(this.pexelsApiKey) : undefined;
+      const validator = validatorMcpServer();
       const options: Options = {
         abortController,
         cwd: request.projectDir,
         model: this.model,
         tools: AGENT_TOOLS,
-        allowedTools: [...AGENT_TOOLS, ...(pexels ? ["mcp__pexels__search_stock_photos"] : [])],
+        allowedTools: [
+          ...AGENT_TOOLS,
+          "mcp__validator__check_page_html",
+          ...(pexels ? ["mcp__pexels__search_stock_photos"] : []),
+        ],
         disallowedTools: BLOCKED_AGENT_TOOLS,
         permissionMode: "acceptEdits",
         maxTurns: 12,
         settingSources: [],
         strictMcpConfig: true,
-        plugins: [{ type: "local", path: FRONTEND_DESIGN_PLUGIN, skipMcpDiscovery: true }],
-        skills: ["frontend-design:frontend-design"],
-        ...(pexels ? { mcpServers: { pexels } } : {}),
+        plugins: [
+          { type: "local", path: FRONTEND_DESIGN_PLUGIN, skipMcpDiscovery: true },
+          { type: "local", path: SITE_VALIDATOR_PLUGIN, skipMcpDiscovery: true },
+        ],
+        skills: ["frontend-design:frontend-design", "site-validator:site-validator"],
+        mcpServers: { validator, ...(pexels ? { pexels } : {}) },
         systemPrompt: { type: "preset", preset: "claude_code", append: AGENT_SYSTEM_PROMPT },
         env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: "fe-site-builder" },
         ...(resume ? { resume } : {}),
@@ -120,7 +167,12 @@ export class ClaudeAgentRunner implements AgentRunner {
         if (event.type === "assistant") {
           this.sessionIds.set(request.chatId, event.session_id);
           const text = event.message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
-          if (text) yield { type: "message", text };
+          if (text) yield { type: "reasoning", text };
+          for (const block of event.message.content) {
+            if (block.type === "tool_use") {
+              yield { type: "tool", name: block.name, input: block.input };
+            }
+          }
         } else if (event.type === "result") {
           this.sessionIds.set(request.chatId, event.session_id);
           if (event.subtype !== "success") throw new Error(event.errors.join("\n") || "Claude generation failed.");
@@ -151,6 +203,29 @@ async function walk(root: string, directory = root): Promise<string[]> {
   return result;
 }
 
+export type PageContentCheck = { ok: true } | { ok: false; reason: string };
+
+/**
+ * The content rules a generated page's HTML must follow. Shared by
+ * `validateStaticProject` (the final gate before a revision is promoted)
+ * and the `check_page_html` MCP tool exposed to the generating agent (see
+ * `validatorMcpServer`) — one rule set, checked in two places, so the agent
+ * can self-correct before finishing instead of only finding out after the
+ * fact when the whole turn gets rejected.
+ */
+export function checkPageContent(html: string): PageContentCheck {
+  if (/<script\b|\bon\w+\s*=|<iframe\b|<object\b|<embed\b|<base\b/i.test(html)) {
+    return {
+      ok: false,
+      reason: "Contains executable, embedded, or base content (a <script> tag, an inline event-handler attribute like onclick, or an <iframe>/<object>/<embed>/<base> element). This project has no execution sandbox for generated pages, so none of these are ever permitted.",
+    };
+  }
+  if (!/data-builder-id\s*=\s*["'][A-Za-z0-9_-]+["']/i.test(html)) {
+    return { ok: false, reason: "Must include at least one stable data-builder-id attribute so the page stays editable after it's generated." };
+  }
+  return { ok: true };
+}
+
 export async function validateStaticProject(directory: string): Promise<AgenticManifest> {
   const files = await walk(directory);
   if (!files.includes("manifest.json")) throw new ProjectValidationError("Project must contain manifest.json.");
@@ -160,8 +235,8 @@ export async function validateStaticProject(directory: string): Promise<AgenticM
   for (const page of parsed.pages) {
     if (!files.includes(page.file)) throw new ProjectValidationError(`Manifest references missing page ${page.file}.`);
     const html = await readFile(join(directory, page.file), "utf8");
-    if (/<script\b|\bon\w+\s*=|<iframe\b|<object\b|<embed\b|<base\b/i.test(html)) throw new ProjectValidationError(`${page.file} contains executable, embedded, or base content.`);
-    if (!/data-builder-id\s*=\s*["'][A-Za-z0-9_-]+["']/i.test(html)) throw new ProjectValidationError(`${page.file} must include at least one stable data-builder-id.`);
+    const result = checkPageContent(html);
+    if (!result.ok) throw new ProjectValidationError(`${page.file}: ${result.reason}`);
   }
   return parsed;
 }
