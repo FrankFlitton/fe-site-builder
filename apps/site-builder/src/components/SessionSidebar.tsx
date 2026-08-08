@@ -6,13 +6,12 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /**
- * Labels/actions are always in the DOM (for a11y + so hover/focus-expand
- * doesn't need JS state) but collapse to zero width + opacity, not just
- * `truncate`, so a collapsed icon stays perfectly centered instead of
- * leaving a phantom gap for invisible text.
+ * `hidden` (not just `truncate`) so a collapsed label takes no layout
+ * space at all — the icon is then the button's only flex child and
+ * `justify-center` centers it exactly, instead of leaving a gap for
+ * invisible text.
  */
-const expandableLabel =
-  "w-0 shrink truncate opacity-0 transition-[width,opacity,margin-left] duration-200 group-hover/nav:ml-2 group-hover/nav:w-auto group-hover/nav:opacity-100 group-focus-within/nav:ml-2 group-focus-within/nav:w-auto group-focus-within/nav:opacity-100";
+const expandableLabel = "hidden truncate group-hover/nav:inline group-focus-within/nav:inline";
 
 export function SessionSidebar() {
   const sessions = useSessionsStore((state) => state.sessions);
@@ -30,7 +29,7 @@ export function SessionSidebar() {
       <div className="absolute inset-y-0 left-0 z-20 flex w-14 flex-col gap-2 overflow-hidden border-r border-border bg-background p-3 transition-[width] duration-200 ease-out group-hover/nav:w-56 group-hover/nav:shadow-xl group-focus-within/nav:w-56">
         <Button
           size="sm"
-          className="shrink-0 justify-center group-hover/nav:justify-start group-focus-within/nav:justify-start"
+          className="shrink-0 justify-center gap-2 group-hover/nav:justify-start group-focus-within/nav:justify-start"
           onClick={() => {
             createSession();
             navigate("/");
@@ -39,9 +38,12 @@ export function SessionSidebar() {
           <Plus className="size-4 shrink-0" />
           <span className={expandableLabel}>New site</span>
         </Button>
-        <div className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden">
+        {/* `invisible` (not `hidden`) so this keeps reserving its flex-1
+            space while collapsed — otherwise Brand identity below would
+            jump up to sit right under New site until hovered. */}
+        <div className="invisible flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden group-hover/nav:visible group-focus-within/nav:visible">
           {list.map((session) => (
-            <div key={session.id} className="flex items-center">
+            <div key={session.id} className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -61,14 +63,14 @@ export function SessionSidebar() {
                 type="button"
                 aria-label={`Delete ${session.title}`}
                 onClick={() => deleteSession(session.id)}
-                className="w-0 shrink-0 overflow-hidden px-0 text-xs text-muted-foreground opacity-0 transition-[width,opacity,padding] duration-200 group-hover/nav:w-5 group-hover/nav:px-1.5 group-hover/nav:opacity-100 group-focus-within/nav:w-5 group-focus-within/nav:px-1.5 group-focus-within/nav:opacity-100 hover:text-destructive"
+                className="px-1.5 text-xs text-muted-foreground hover:text-destructive"
               >
                 ×
               </button>
             </div>
           ))}
         </div>
-        <Button size="sm" variant="outline" asChild className="shrink-0 justify-center group-hover/nav:justify-start group-focus-within/nav:justify-start">
+        <Button size="sm" variant="outline" asChild className="shrink-0 justify-center gap-2 group-hover/nav:justify-start group-focus-within/nav:justify-start">
           <Link to="/brand">
             {logo ? (
               <img src={logo} alt="" className="size-4 shrink-0 rounded-sm object-contain" />
