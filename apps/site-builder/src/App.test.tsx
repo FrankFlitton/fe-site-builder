@@ -60,7 +60,7 @@ describe("App", () => {
   it("auto-creates a session on first load and shows it in the sidebar", () => {
     render(<App />);
 
-    expect(screen.getByRole("button", { name: "+ New site" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New site" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Untitled site" })).toBeInTheDocument();
   });
 
@@ -68,7 +68,7 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByRole("button", { name: "+ New site" }));
+    await user.click(screen.getByRole("button", { name: "New site" }));
 
     expect(screen.getAllByRole("button", { name: "Untitled site" })).toHaveLength(2);
   });
