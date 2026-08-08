@@ -266,10 +266,16 @@ function applyMoveCommand(html: string, command: Extract<EditorCommand, { type: 
     return node;
   });
   if (command.position === "inside" && target.attr("data-builder-dropzone") === undefined) throw new Error("Only declared dropzones accept nested content.");
-  for (const node of nodes) {
-    if (command.position === "before") target.before(node);
-    else if (command.position === "after") target.after(node);
-    else target.append(node);
+  if (command.position === "after") {
+    // jQuery's target.after(node) always inserts immediately after target;
+    // advance an anchor so a multi-selection preserves its visual order.
+    let anchor = target;
+    for (const node of nodes) { anchor.after(node); anchor = node; }
+  } else {
+    for (const node of nodes) {
+      if (command.position === "before") target.before(node);
+      else target.append(node);
+    }
   }
   return $.html();
 }
@@ -329,6 +335,24 @@ function assertFreeformTarget(html: string, id: string): void {
   }
 }
 
+function applyEditorCommandToHtml(html: string, command: EditorCommand): string {
+  if (command.type === "move") return applyMoveCommand(html, command);
+  if (command.type === "set-html") return applyHtmlChange(html, command.id, command.html);
+  if (command.type === "set-image") return applyImageChange(html, command.id, command.src, command.alt);
+  if (command.type === "set-freeform-position") assertFreeformTarget(html, command.id);
+  const ids = command.type === "set-style" ? command.ids : [command.id];
+  let changes: Array<[string, string]>;
+  if (command.type === "set-style") {
+    changes = [[command.property, command.value]];
+  } else {
+    changes = [[`--builder-${command.breakpoint}-x`, command.x], [`--builder-${command.breakpoint}-y`, command.y]];
+    if (command.width) changes.push([`--builder-${command.breakpoint}-width`, command.width]);
+    if (command.height) changes.push([`--builder-${command.breakpoint}-height`, command.height]);
+  }
+  if (changes.some(([property, value]) => !/^[A-Za-z][A-Za-z0-9-]*$|^--builder-[a-z-]+$/.test(property) || /[;{}<>]/.test(value))) throw new Error("Unsafe style edit.");
+  return applyStyleChanges(html, ids, changes);
+}
+
 /** A filesystem project transaction: copy active -> stage -> validate -> atomic rename -> SQLite promotion. */
 export class AgenticProjectService {
   constructor(private readonly root: string, private readonly storage: SiteBuilderStorage) {}
@@ -371,36 +395,25 @@ export class AgenticProjectService {
 
   /** Small, explicit manual-edit surface. The same staging/revision flow protects all editor writes. */
   async applyEditorCommand(chatId: string, expectedRevision: number, pageId: string, command: EditorCommand): Promise<AgenticRevision> {
+    return this.applyEditorCommands(chatId, expectedRevision, pageId, [command]);
+  }
+
+  /** Applies a local edit draft in one staging transaction and promotes one revision. */
+  async applyEditorCommands(chatId: string, expectedRevision: number, pageId: string, commands: EditorCommand[]): Promise<AgenticRevision> {
+    if (!commands.length) throw new Error("Add at least one edit before saving.");
     const { path, baseRevision } = await this.createStaging(chatId, expectedRevision);
-    const active = this.storage.activeRevision(chatId);
-    const page = active?.manifest.pages.find((candidate) => candidate.id === pageId);
-    if (!page) { await rm(path, { recursive: true, force: true }); throw new Error("Unknown page."); }
-    const filename = join(path, page.file);
-    let html = await readFile(filename, "utf8");
-    if (command.type === "move") {
-      await writeFile(filename, applyMoveCommand(html, command));
-      return this.promoteStaging(chatId, path, baseRevision, "editor");
+    try {
+      const active = this.storage.activeRevision(chatId);
+      const page = active?.manifest.pages.find((candidate) => candidate.id === pageId);
+      if (!page) throw new Error("Unknown page.");
+      const filename = join(path, page.file);
+      let html = await readFile(filename, "utf8");
+      for (const command of commands) html = applyEditorCommandToHtml(html, command);
+      await writeFile(filename, html);
+      return await this.promoteStaging(chatId, path, baseRevision, "editor");
+    } catch (error) {
+      await rm(path, { recursive: true, force: true });
+      throw error;
     }
-    if (command.type === "set-html") {
-      await writeFile(filename, applyHtmlChange(html, command.id, command.html));
-      return this.promoteStaging(chatId, path, baseRevision, "editor");
-    }
-    if (command.type === "set-image") {
-      await writeFile(filename, applyImageChange(html, command.id, command.src, command.alt));
-      return this.promoteStaging(chatId, path, baseRevision, "editor");
-    }
-    if (command.type === "set-freeform-position") assertFreeformTarget(html, command.id);
-    const ids = command.type === "set-style" ? command.ids : [command.id];
-    let changes: Array<[string, string]>;
-    if (command.type === "set-style") {
-      changes = [[command.property, command.value]];
-    } else {
-      changes = [[`--builder-${command.breakpoint}-x`, command.x], [`--builder-${command.breakpoint}-y`, command.y]];
-      if (command.width) changes.push([`--builder-${command.breakpoint}-width`, command.width]);
-      if (command.height) changes.push([`--builder-${command.breakpoint}-height`, command.height]);
-    }
-    if (changes.some(([property, value]) => !/^[A-Za-z][A-Za-z0-9-]*$|^--builder-[a-z-]+$/.test(property) || /[;{}<>]/.test(value))) throw new Error("Unsafe style edit.");
-    await writeFile(filename, applyStyleChanges(html, ids, changes));
-    return this.promoteStaging(chatId, path, baseRevision, "editor");
   }
 }

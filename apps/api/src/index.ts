@@ -118,6 +118,12 @@ export function createApiServer(options: ApiOptions) {
         if (!storage.getChat(parts[2]) || !input || (input.mode !== "structured" && input.mode !== "agentic")) return json(response, 400, { error: "Valid chat and mode required" });
         storage.setMode(parts[2], input.mode); return json(response, 204, undefined);
       }
+      if (parts[0] === "api" && parts[1] === "chats" && parts[3] === "title" && request.method === "PUT") {
+        const input = record(await body(request));
+        const title = typeof input?.title === "string" ? input.title.trim().slice(0, 120) : "";
+        if (!storage.getChat(parts[2]) || !title) return json(response, 400, { error: "A chat title is required" });
+        storage.renameChat(parts[2], title); return json(response, 204, undefined);
+      }
       if (parts[0] === "api" && parts[1] === "chats" && parts[3] === "agentic" && parts[4] === "seed" && request.method === "POST") {
         const input = record(await body(request));
         if (!input || !isAgenticManifest(input.manifest) || !record(input.pages)) return json(response, 400, { error: "Valid manifest and pages are required" });
@@ -127,8 +133,10 @@ export function createApiServer(options: ApiOptions) {
       }
       if (parts[0] === "api" && parts[1] === "chats" && parts[3] === "agentic" && parts[4] === "commands" && request.method === "POST") {
         const input = record(await body(request));
-        if (!input || typeof input.expectedRevision !== "number" || typeof input.pageId !== "string" || !isEditorCommand(input.command)) return json(response, 400, { error: "expectedRevision, pageId and valid command are required" });
-        return json(response, 201, await projects.applyEditorCommand(parts[2], input.expectedRevision, input.pageId, input.command));
+        const commands = input && Array.isArray(input.commands) ? input.commands : input?.command === undefined ? undefined : [input.command];
+        if (!input || typeof input.expectedRevision !== "number" || typeof input.pageId !== "string"
+          || !commands?.length || !commands.every(isEditorCommand)) return json(response, 400, { error: "expectedRevision, pageId and one or more valid commands are required" });
+        return json(response, 201, await projects.applyEditorCommands(parts[2], input.expectedRevision, input.pageId, commands));
       }
       if (parts[0] === "api" && parts[1] === "chats" && parts[3] === "agentic" && parts[4] === "generate" && request.method === "POST") {
         const input = record(await body(request));

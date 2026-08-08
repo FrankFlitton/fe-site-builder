@@ -72,6 +72,13 @@ function agenticActivityDetail(input: unknown): string | undefined {
   }
 }
 
+function agenticTitleFromPrompt(input: string): string {
+  const text = input.replace(/:node\[[^\]]*\]\{id=[^}]*\}/g, "").replace(/\s+/g, " ").trim();
+  const subject = /\bfor\s+(.+)/i.exec(text)?.[1] ?? text;
+  const title = subject.replace(/^(?:a|an|the)\s+/i, "").replace(/[.!?].*$/, "").trim();
+  return title.length > 56 ? `${title.slice(0, 53).trimEnd()}…` : title || "Untitled site";
+}
+
 export function RuntimeProvider({ children }: { children: ReactNode }) {
   const sessionId = useSessionsStore((state) => state.activeSessionId);
   const messages = useSessionsStore((state) =>
@@ -157,6 +164,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (!sessionId) return;
     const session = useSessionsStore.getState().sessions[sessionId];
     if (!session) return;
+    const nextTitle = session.title === "Untitled site" ? agenticTitleFromPrompt(input) : session.title;
+    if (nextTitle !== session.title) renameSession(sessionId, nextTitle);
     const assistantMessage = addMessage(sessionId, { role: "assistant", content: INITIAL_STATUS });
     // The activity row is the loading affordance; SDK events below expand it
     // with collapsible reasoning and tool records rather than chat bubbles.
@@ -168,9 +177,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     try {
       let apiChatId = session.apiChatId;
       if (!apiChatId) {
-        const remote = await apiClient.createChat(session.title, "agentic");
+        const remote = await apiClient.createChat(nextTitle, "agentic");
         apiChatId = remote.id;
         setApiChatId(sessionId, apiChatId);
+      } else if (nextTitle !== session.title) {
+        await apiClient.renameChat(apiChatId, nextTitle);
       }
       // SQLite is canonical for the agentic path. The API reloads this record
       // below, immediately before invoking Claude, rather than trusting a
@@ -231,7 +242,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       abortRef.current = null;
       queueController.notifyIdle();
     }
-  }, [addMessage, appendGenerationEvent, finishGeneration, queueController, sessionId, setAgenticArtifact, setApiChatId, setMessageError, updateMessageContent]);
+  }, [addMessage, appendGenerationEvent, finishGeneration, queueController, renameSession, sessionId, setAgenticArtifact, setApiChatId, setMessageError, updateMessageContent]);
   const runPrompt = useCallback(
     async (input: string, history: ChatMessageInput[], targetSectionId?: string) => {
       if (!sessionId) return;

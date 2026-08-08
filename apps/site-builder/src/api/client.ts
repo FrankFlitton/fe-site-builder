@@ -10,9 +10,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const apiClient = {
   createChat: (title: string, mode: GenerationMode) => request<{ id: string }>("/api/chats", { method: "POST", body: JSON.stringify({ title, mode }) }),
+  renameChat: (id: string, title: string) => request<void>(`/api/chats/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({ title }) }),
   saveBusinessContext: (profile: BrandProfile) => request<void>("/api/business-context", { method: "PUT", body: JSON.stringify(profile) }),
   getChat: (id: string) => request<{ agentic?: AgenticArtifact }>(`/api/chats/${encodeURIComponent(id)}`),
   command: (id: string, expectedRevision: number, pageId: string, command: EditorCommand) => request<AgenticRevision>(`/api/chats/${encodeURIComponent(id)}/agentic/commands`, { method: "POST", body: JSON.stringify({ expectedRevision, pageId, command }) }),
+  commands: (id: string, expectedRevision: number, pageId: string, commands: EditorCommand[]) => request<AgenticRevision>(`/api/chats/${encodeURIComponent(id)}/agentic/commands`, { method: "POST", body: JSON.stringify({ expectedRevision, pageId, commands }) }),
   async generate(id: string, prompt: string, expectedRevision: number | undefined, signal: AbortSignal, onEvent: (event: { type: string; data: unknown }) => void): Promise<void> {
     const response = await fetch(`${apiOrigin}/api/chats/${encodeURIComponent(id)}/agentic/generate`, {
       method: "POST", headers: { "content-type": "application/json" }, signal,

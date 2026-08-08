@@ -39,6 +39,22 @@ describe("flow-layout editing", () => {
     storage.close();
   });
 
+  it("keeps the visual order when moving multiple selected elements after a target", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-multi-move-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": '<!doctype html><html><body><main data-builder-id="list" data-builder-dropzone><p data-builder-id="one">One</p><p data-builder-id="two">Two</p><p data-builder-id="three">Three</p><p data-builder-id="four">Four</p></main></body></html>',
+    });
+    await service.applyEditorCommand("chat", 1, "home", { type: "move", ids: ["one", "two"], targetId: "four", position: "after" });
+    const result = await readFile(join(service.revisionDirectory("chat", 2), "pages/home.html"), "utf8");
+    expect(result.indexOf("Three")).toBeLessThan(result.indexOf("Four"));
+    expect(result.indexOf("Four")).toBeLessThan(result.indexOf("One"));
+    expect(result.indexOf("One")).toBeLessThan(result.indexOf("Two"));
+    storage.close();
+  });
+
   it("applies a style command to every selected element", async () => {
     const root = await mkdtemp(join(tmpdir(), "agentic-style-"));
     const storage = new SiteBuilderStorage();
@@ -50,6 +66,26 @@ describe("flow-layout editing", () => {
     await service.applyEditorCommand("chat", 1, "home", { type: "set-style", ids: ["one", "two"], property: "color", value: "#123456" });
     const result = await readFile(join(service.revisionDirectory("chat", 2), "pages/home.html"), "utf8");
     expect(result.match(/color: #123456;/g)).toHaveLength(2);
+    storage.close();
+  });
+
+  it("promotes a draft of editor commands as one revision", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-batch-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": '<!doctype html><html><body><p data-builder-id="copy">Old copy</p></body></html>',
+    });
+    const revision = await service.applyEditorCommands("chat", 1, "home", [
+      { type: "set-style", ids: ["copy"], property: "color", value: "#123456" },
+      { type: "set-html", id: "copy", html: "New <strong>copy</strong>" },
+    ]);
+    expect(revision.revision).toBe(2);
+    expect(storage.listRevisions("chat")).toHaveLength(2);
+    const result = await readFile(join(service.revisionDirectory("chat", 2), "pages/home.html"), "utf8");
+    expect(result).toContain("color: #123456;");
+    expect(result).toContain("New <strong>copy</strong>");
     storage.close();
   });
 

@@ -1,9 +1,12 @@
+import { Bold, ImagePlus, Italic, MessageCircleMore, RotateCcw, Type, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { acceptPreviewMessage } from "@fe-site-builder/preview-runtime";
 import type { AgenticArtifact, EditorCommand, PreviewRuntimeEvent } from "@fe-site-builder/schema";
+import { Button } from "@/components/ui/button";
 import { apiClient } from "@/api/client";
 
-type Props = { chatId?: string; artifact?: AgenticArtifact; onArtifactChange?: (artifact: AgenticArtifact) => void };
+type Props = { chatId?: string; artifact?: AgenticArtifact; editing: boolean; onArtifactChange?: (artifact: AgenticArtifact) => void };
+type SelectionItem = NonNullable<Extract<PreviewRuntimeEvent, { type: "sitebuilder:select" }>["items"]>[number];
 
 const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
 
@@ -24,39 +27,85 @@ function readImageAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function hexColor(value: string | undefined, fallback: string): string {
+  const channels = value?.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+  if (!channels) return fallback;
+  return `#${channels.slice(1).map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function nodeLabel(item: SelectionItem): string {
+  return item.label || item.tagName;
+}
+
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
-export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
+export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: Props) {
+  const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const scrollY = useRef(0);
   const [pageId, setPageId] = useState<string | undefined>(artifact?.revisions.at(-1)?.manifest.entryPageId);
   const [selection, setSelection] = useState<string[]>([]);
-  const [targetId, setTargetId] = useState<string>();
+  const [selectionItems, setSelectionItems] = useState<SelectionItem[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [editorError, setEditorError] = useState<string>();
   const [reloadKey, setReloadKey] = useState(0);
-  const revision = artifact?.activeRevision;
+  const [pendingCommands, setPendingCommands] = useState<EditorCommand[]>([]);
+  const [viewedRevision, setViewedRevision] = useState<number | undefined>(artifact?.activeRevision);
+  // Once a new revision is promoted, follow it into view — but only for a
+  // viewer who was already on the latest one. Someone deliberately browsing
+  // an older revision shouldn't get yanked away mid-review.
+  const previousActiveRevision = useRef(artifact?.activeRevision);
+  useEffect(() => {
+    setViewedRevision((current) => (current === previousActiveRevision.current ? artifact?.activeRevision : current));
+    previousActiveRevision.current = artifact?.activeRevision;
+  }, [artifact?.activeRevision]);
+  const revision = viewedRevision;
+  const isLatest = revision === artifact?.activeRevision;
   const page = artifact?.revisions.find((item) => item.revision === revision)?.manifest.pages.find((item) => item.id === pageId);
   const src = useMemo(() => {
     if (!chatId || !revision || !page) return undefined;
     return `${previewUrl(chatId, revision, page.id)}?reload=${reloadKey}`;
   }, [chatId, page, reloadKey, revision]);
-  const movableIds = selection.filter((id) => id !== targetId);
+  // Metadata makes the contextual toolbar richly labelled and anchors it to
+  // the clicked element. Keep a useful fallback for older cached previews
+  // that only emit IDs, rather than making selection look like it did nothing.
+  const primaryItem: SelectionItem | undefined = selectionItems[0] ?? (selection[0]
+    ? { id: selection[0], label: "Selected element", tagName: "element", textEditable: false }
+    : undefined);
+  const selectionIsTextEditable = selection.length === 1 && primaryItem?.textEditable;
+
+  const postToPreview = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, "*");
   const clearEditorSelection = () => {
     setSelection([]);
-    setTargetId(undefined);
-    frame.current?.contentWindow?.postMessage({ type: "sitebuilder:clear-selection" }, "*");
+    setSelectionItems([]);
+    postToPreview({ type: "sitebuilder:clear-selection" });
   };
-
-  const applyCommand = async (command: EditorCommand, restoreScrollY = scrollY.current) => {
+  const stageCommand = (command: EditorCommand, restoreScrollY = scrollY.current) => {
     if (!chatId || !revision || !page) return;
+    if (!isLatest) {
+      // Dragging already moved the node optimistically inside the iframe;
+      // reload to discard it since this revision isn't the one being edited.
+      setReloadKey((value) => value + 1);
+      setEditorError("Switch to the latest version to make edits.");
+      return;
+    }
+    scrollY.current = restoreScrollY;
+    setEditorError(undefined);
+    setPendingCommands((commands) => [...commands, command]);
+  };
+  const saveDraft = async () => {
+    if (!chatId || !revision || !page || !pendingCommands.length || !isLatest) return;
     setIsSaving(true); setEditorError(undefined);
     try {
-      scrollY.current = restoreScrollY;
-      await apiClient.command(chatId, revision, page.id, command);
+      await apiClient.commands(chatId, revision, page.id, pendingCommands);
       const remote = await apiClient.getChat(chatId);
       if (remote.agentic) onArtifactChange?.(remote.agentic);
+      setPendingCommands([]);
       setSelection([]);
+      setSelectionItems([]);
     } catch (error) {
+      // A failed drop left only a provisional visual move in the iframe.
+      // Re-load the current revision so the preview precisely matches storage.
+      setReloadKey((value) => value + 1);
       setEditorError(error instanceof Error ? error.message : "Could not save the edit.");
     } finally {
       setIsSaving(false);
@@ -71,7 +120,8 @@ export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
       const message = acceptPreviewMessage(event, frame.current, "null");
       if (!message) return;
       if (message.type === "sitebuilder:ready") {
-        frame.current?.contentWindow?.postMessage({ type: "sitebuilder:restore-scroll", y: scrollY.current }, "*");
+        postToPreview({ type: "sitebuilder:restore-scroll", y: scrollY.current });
+        postToPreview({ type: "sitebuilder:set-edit-mode", active: editing });
         return;
       }
       if (message.type === "sitebuilder:scroll") {
@@ -79,19 +129,16 @@ export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
         return;
       }
       if (message.type === "sitebuilder:move") {
-        void applyCommand({ type: "move", ids: message.ids, targetId: message.targetId, position: message.position }, message.scrollY);
+        stageCommand({ type: "move", ids: message.ids, targetId: message.targetId, position: message.position }, message.scrollY);
         return;
       }
       if (message.type === "sitebuilder:edit-html") {
-        void applyCommand({ type: "set-html", id: message.id, html: message.html }, message.scrollY);
+        stageCommand({ type: "set-html", id: message.id, html: message.html }, message.scrollY);
         return;
       }
-      handleRuntimeEvent(message);
-    };
-    const handleRuntimeEvent = (message: PreviewRuntimeEvent) => {
       if (message.type === "sitebuilder:select") {
         setSelection(message.ids);
-        if (!message.ids.length) setTargetId(undefined);
+        setSelectionItems(message.items ?? []);
       }
       if (message.type === "sitebuilder:navigate") setPageId(message.pageId);
       if (message.type === "sitebuilder:form-submit") window.alert(`Demo form submitted: ${message.formId}`);
@@ -107,36 +154,116 @@ export function AgenticPreview({ chatId, artifact, onArtifactChange }: Props) {
     };
   });
 
+  useEffect(() => {
+    if (!editing) clearEditorSelection();
+    postToPreview({ type: "sitebuilder:set-edit-mode", active: editing });
+  }, [editing]);
+
   const replaceImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || selection.length !== 1) return;
     try {
-      await applyCommand({ type: "set-image", id: selection[0], src: await readImageAsDataUrl(file) });
+      const src = await readImageAsDataUrl(file);
+      postToPreview({ type: "sitebuilder:set-image", id: selection[0], src });
+      stageCommand({ type: "set-image", id: selection[0], src });
     } catch (error) {
       setEditorError(error instanceof Error ? error.message : "Could not replace image.");
     }
   };
 
+  const askAssistant = () => {
+    if (pendingCommands.length) {
+      setEditorError("Save your local edits before asking AI to change this page.");
+      return;
+    }
+    if (!page || !selectionItems.length) return;
+    document.dispatchEvent(new CustomEvent("sitebuilder:agentic-reference", {
+      detail: {
+        pageId: page.id,
+        pageTitle: page.title,
+        elements: selectionItems.map((item) => ({ id: item.id, label: nodeLabel(item), tagName: item.tagName })),
+      },
+    }));
+  };
+
+  const toolbarPosition = useMemo(() => {
+    if (!primaryItem || !frame.current || !container.current) return undefined;
+    if (!primaryItem.rect) return { left: 12, top: 48 };
+    const frameRect = frame.current.getBoundingClientRect();
+    const containerRect = container.current.getBoundingClientRect();
+    const left = Math.max(8, frameRect.left - containerRect.left + primaryItem.rect.left);
+    const selectionTop = frameRect.top - containerRect.top + primaryItem.rect.top;
+    return { left, top: Math.max(8, selectionTop - 52) };
+  }, [primaryItem, selectionItems.length]);
+
   if (!src || !page) return <div className="grid min-h-0 flex-1 place-items-center bg-muted/30 p-8 text-center text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</div>;
-  return <div className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
-    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>Editing {page.title}</span><span>Drag a selected block to reorder it. Double-click text to edit it in place.</span>
-      {selection.length > 0 && <span>Selected: {selection.join(", ")}</span>}
+  const sortedRevisions = [...(artifact?.revisions ?? [])].sort((a, b) => b.revision - a.revision);
+  return <div ref={container} className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
+    <div className="mb-2 flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
+      <span className="flex items-center gap-2">
+        <span className="font-medium text-foreground">Editing {page.title}</span>
+        {sortedRevisions.length > 1 && <label className="flex items-center gap-1">
+          <span className="sr-only">Preview version</span>
+          <select
+            aria-label="Preview version"
+            value={revision}
+            onChange={(event) => { setViewedRevision(Number(event.target.value)); clearEditorSelection(); }}
+            className="rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground"
+          >
+            {sortedRevisions.map((item) => <option key={item.revision} value={item.revision}>
+              v{item.revision}{item.revision === artifact?.activeRevision ? " (latest)" : ""} · {item.source} · {new Date(item.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+            </option>)}
+          </select>
+        </label>}
+        · select blocks, then drag them to reflow the page
+      </span>
+      <span className="flex items-center gap-1">
+        {pendingCommands.length > 0 && <Button type="button" variant="default" size="sm" className="h-7 px-2 text-xs" disabled={isSaving || !isLatest || !editing} onClick={() => void saveDraft()}>Save {pendingCommands.length}</Button>}
+        <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={isSaving} onClick={() => { setPendingCommands([]); setReloadKey((value) => value + 1); }}>
+          <RotateCcw className="size-3" /> {pendingCommands.length ? "Discard" : "Reload"}
+        </Button>
+      </span>
     </div>
-    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-background/90 p-2 text-xs">
-      <button type="button" disabled={!selection.length || isSaving} onClick={() => setTargetId(selection[0])} className="rounded border border-border px-2 py-1 disabled:opacity-50">Set move target</button>
-      <button type="button" disabled={!selection.length || isSaving} onClick={clearEditorSelection} className="rounded border border-border px-2 py-1 disabled:opacity-50">Clear</button>
-      <button type="button" disabled={isSaving} onClick={() => setReloadKey((value) => value + 1)} className="rounded border border-border px-2 py-1 disabled:opacity-50">Reload preview</button>
-      <button type="button" disabled={!selection.length || isSaving} onClick={() => document.dispatchEvent(new CustomEvent("sitebuilder:agentic-reference", { detail: { pageId: page.id, pageTitle: page.title, ids: selection } }))} className="rounded border border-border px-2 py-1 disabled:opacity-50">Ask AI</button>
-      <span className="text-muted-foreground">{targetId ? `Target: ${targetId}` : "Drag blocks directly, or use a target for exact placement."}</span>
-      <button type="button" disabled={!targetId || !movableIds.length || isSaving} onClick={() => void applyCommand({ type: "move", ids: movableIds, targetId: targetId!, position: "before" })} className="rounded border border-border px-2 py-1 disabled:opacity-50">Before</button>
-      <button type="button" disabled={!targetId || !movableIds.length || isSaving} onClick={() => void applyCommand({ type: "move", ids: movableIds, targetId: targetId!, position: "after" })} className="rounded border border-border px-2 py-1 disabled:opacity-50">After</button>
-      <label className="flex items-center gap-1">Text <input aria-label="Selected text color" type="color" defaultValue="#111111" disabled={!selection.length || isSaving} onChange={(event) => void applyCommand({ type: "set-style", ids: selection, property: "color", value: event.target.value })} /></label>
-      <label className="flex items-center gap-1">Surface <input aria-label="Selected surface color" type="color" defaultValue="#ffffff" disabled={!selection.length || isSaving} onChange={(event) => void applyCommand({ type: "set-style", ids: selection, property: "background-color", value: event.target.value })} /></label>
-      <label className="flex items-center gap-1">Replace image <input aria-label="Replace selected image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={selection.length !== 1 || isSaving} onChange={(event) => void replaceImage(event)} /></label>
-      {editorError && <span className="text-destructive">{editorError}</span>}
-    </div>
+    {!isLatest && <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-2 py-1.5 text-xs text-muted-foreground">
+      <span>Viewing v{revision} (read-only). Switch to the latest version to make edits.</span>
+      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => { setViewedRevision(artifact?.activeRevision); clearEditorSelection(); }}>
+        Back to latest
+      </Button>
+    </div>}
+    {selection.length > 0 && toolbarPosition && <div
+      role="toolbar"
+      aria-label="Edit selected elements"
+      className="absolute z-20 flex max-w-[min(44rem,calc(100%-1rem))] flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-lg"
+      style={toolbarPosition}
+    >
+      <span className="max-w-48 truncate rounded-md bg-muted px-2 py-1 text-xs font-medium text-foreground" title={selectionItems.map((item) => `${item.id}: ${nodeLabel(item)}`).join("\n")}>
+        {nodeLabel(primaryItem!)} <span className="font-normal text-muted-foreground">#{primaryItem!.id}</span>{selection.length > 1 && <span className="font-normal text-muted-foreground"> +{selection.length - 1}</span>}
+      </span>
+      <span className="px-1 text-[11px] text-muted-foreground">↕ Drag to reorder{pendingCommands.length ? ` · ${pendingCommands.length} unsaved` : ""}</span>
+      {selectionIsTextEditable && <>
+        <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={isSaving || !isLatest} onClick={() => postToPreview({ type: "sitebuilder:begin-edit", id: primaryItem!.id })}>
+          <Type className="size-3" /> Edit
+        </Button>
+        <Button type="button" variant="ghost" size="icon" className="size-7" disabled={isSaving || !isLatest} aria-label="Bold selected text" title="Bold selected text" onClick={() => postToPreview({ type: "sitebuilder:format-text", command: "bold" })}><Bold className="size-3" /></Button>
+        <Button type="button" variant="ghost" size="icon" className="size-7" disabled={isSaving || !isLatest} aria-label="Italicize selected text" title="Italicize selected text" onClick={() => postToPreview({ type: "sitebuilder:format-text", command: "italic" })}><Italic className="size-3" /></Button>
+      </>}
+      <label className="flex h-7 items-center gap-1 rounded px-1.5 text-xs text-muted-foreground" title="Text color">
+        Text <input aria-label="Selected text color" type="color" value={hexColor(primaryItem?.color, "#1f2937")} disabled={isSaving || !isLatest} onChange={(event) => { postToPreview({ type: "sitebuilder:apply-style", ids: selection, property: "color", value: event.target.value }); stageCommand({ type: "set-style", ids: selection, property: "color", value: event.target.value }); }} className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0" />
+      </label>
+      <label className="flex h-7 items-center gap-1 rounded px-1.5 text-xs text-muted-foreground" title="Background color">
+        Bg <input aria-label="Selected background color" type="color" value={hexColor(primaryItem?.backgroundColor, "#ffffff")} disabled={isSaving || !isLatest} onChange={(event) => { postToPreview({ type: "sitebuilder:apply-style", ids: selection, property: "background-color", value: event.target.value }); stageCommand({ type: "set-style", ids: selection, property: "background-color", value: event.target.value }); }} className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0" />
+      </label>
+      <label className="flex h-7 cursor-pointer items-center gap-1 rounded px-1.5 text-xs text-muted-foreground" title="Replace selected image">
+        <ImagePlus className="size-3" /> Image
+        <input className="sr-only" aria-label="Replace selected image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={selection.length !== 1 || isSaving || !isLatest} onChange={(event) => void replaceImage(event)} />
+      </label>
+      <Button type="button" variant="default" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={isSaving || pendingCommands.length > 0} onClick={askAssistant}>
+        <MessageCircleMore className="size-3" /> Ask AI
+      </Button>
+      <Button type="button" variant="ghost" size="icon" className="size-7" disabled={isSaving} aria-label="Clear selection" onClick={clearEditorSelection}><X className="size-3" /></Button>
+    </div>}
+    {editorError && <div role="alert" className="absolute bottom-5 left-5 z-20 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground shadow-lg">{editorError}</div>}
     <iframe ref={frame} src={src} title={`Agentic preview: ${page.title}`} sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white shadow-sm" />
   </div>;
 }

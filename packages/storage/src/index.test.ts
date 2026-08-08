@@ -19,4 +19,12 @@ describe("SiteBuilderStorage", () => {
     expect(storage.getBusinessContext()).toMatchObject({ name: "Ember", industry: "Coffee", audience: "Remote workers" });
     storage.close();
   });
+
+  it("renames a persisted chat", () => {
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Untitled site" });
+    storage.renameChat("chat", "Maya's Mother’s Day flowers");
+    expect(storage.getChat("chat")?.title).toBe("Maya's Mother’s Day flowers");
+    storage.close();
+  });
 });

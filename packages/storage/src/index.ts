@@ -82,6 +82,10 @@ export class SiteBuilderStorage {
     this.db.prepare("UPDATE chats SET mode = ?, updated_at = ? WHERE id = ?").run(mode, new Date().toISOString(), id);
   }
 
+  renameChat(id: string, title: string): void {
+    this.db.prepare("UPDATE chats SET title = ?, updated_at = ? WHERE id = ?").run(title, new Date().toISOString(), id);
+  }
+
   saveStructuredSite(id: string, site: unknown): void {
     this.db.prepare("UPDATE chats SET structured_site = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(site), new Date().toISOString(), id);

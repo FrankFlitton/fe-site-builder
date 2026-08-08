@@ -44,7 +44,20 @@ export type GenerationEvent =
 
 export type PreviewRuntimeEvent =
   | { type: "sitebuilder:ready"; pageId: string }
-  | { type: "sitebuilder:select"; ids: string[] }
+  | {
+    type: "sitebuilder:select";
+    ids: string[];
+    /** Friendly, display-only metadata for the editor chrome. */
+    items?: Array<{
+      id: string;
+      label: string;
+      tagName: string;
+      textEditable: boolean;
+      color?: string;
+      backgroundColor?: string;
+      rect?: { left: number; top: number; width: number; height: number };
+    }>;
+  }
   | { type: "sitebuilder:move"; ids: string[]; targetId: string; position: "before" | "after" | "inside"; scrollY?: number }
   | { type: "sitebuilder:edit-html"; id: string; html: string; scrollY?: number }
   | { type: "sitebuilder:scroll"; y: number }
@@ -85,7 +98,15 @@ export function isPreviewRuntimeEvent(value: unknown): value is PreviewRuntimeEv
   switch (value.type) {
     case "sitebuilder:ready":
     case "sitebuilder:navigate": return typeof value.pageId === "string";
-    case "sitebuilder:select": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string");
+    case "sitebuilder:select": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string")
+      && (value.items === undefined || (Array.isArray(value.items) && value.items.every((item) => isRecord(item)
+        && typeof item.id === "string" && typeof item.label === "string" && typeof item.tagName === "string"
+        && typeof item.textEditable === "boolean"
+        && (item.color === undefined || typeof item.color === "string")
+        && (item.backgroundColor === undefined || typeof item.backgroundColor === "string")
+        && (item.rect === undefined || (isRecord(item.rect)
+          && typeof item.rect.left === "number" && typeof item.rect.top === "number"
+          && typeof item.rect.width === "number" && typeof item.rect.height === "number")))));
     case "sitebuilder:move": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string")
       && typeof value.targetId === "string" && ["before", "after", "inside"].includes(value.position as string)
       && (value.scrollY === undefined || typeof value.scrollY === "number");

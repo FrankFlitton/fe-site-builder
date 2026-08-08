@@ -165,7 +165,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
             size="sm"
             onClick={() => setMode(mode === "select" ? "off" : "select")}
           >
-            <MousePointer2 className="size-3.5" /> {mode === "select" ? "Selecting" : "Select section"}
+            <MousePointer2 className="size-3.5" /> {mode === "select" ? "Editing" : "Preview"}
           </Button>
           <Button
             type="button"
@@ -182,7 +182,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
           ref={previewFullscreenRef}
           className={`flex min-h-0 flex-1 flex-col ${isPreviewFullscreen ? "bg-muted/30" : ""}`}
         >
-          {generationMode === "agentic" ? <AgenticPreview chatId={activeSession.apiChatId} artifact={activeSession.agentic} onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)} /> : <div
+          {generationMode === "agentic" ? <AgenticPreview chatId={activeSession.apiChatId} artifact={activeSession.agentic} editing={mode === "select"} onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)} /> : <div
             ref={previewRef}
             className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
             onPointerDown={handlePointerDown}

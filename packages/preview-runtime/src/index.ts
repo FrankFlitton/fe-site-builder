@@ -8,13 +8,41 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   const post = (event: PreviewRuntimeEvent) => window.parent.postMessage(event, options.parentOrigin);
   const closestBuilderNode = (target: EventTarget | null): HTMLElement | null =>
     target instanceof Element ? target.closest<HTMLElement>("[data-builder-id]") : null;
+  const builderNodeById = (id: string) => [...document.querySelectorAll<HTMLElement>("[data-builder-id]")]
+    .find((node) => node.dataset.builderId === id);
+  const textElement = (node: HTMLElement) => /^(a|button|h[1-6]|label|li|p|span)$/i.test(node.tagName);
+  // Blocks remain structural units. A generated author may explicitly opt a
+  // leaf in with data-builder-editable; otherwise editing a container could
+  // silently remove its nested, separately-addressable builder nodes.
+  const isTextEditable = (node: HTMLElement) => textElement(node)
+    || (node.childElementCount === 0
+      && !node.matches("img, picture, source, svg, video, audio, input, textarea, select, option")
+      && !!node.textContent?.trim());
+  type DragState = {
+    ids: string[];
+    nodes: HTMLElement[];
+    originals: Array<{ node: HTMLElement; parent: Node; next: Node | null }>;
+    targetId?: string;
+    position?: "before" | "after" | "inside";
+    committed?: boolean;
+  };
+  let dragState: DragState | undefined;
+  let editing: { node: HTMLElement; original: string } | undefined;
+  let editMode = true;
   for (const [token, value] of Object.entries(options.theme ?? {})) {
     if (/^--[A-Za-z0-9-_]+$/.test(token)) document.documentElement.style.setProperty(token, value);
   }
   document.documentElement.dataset.sitebuilderRuntime = "ready";
   const selectionStyle = document.createElement("style");
   selectionStyle.dataset.sitebuilderRuntime = "selection";
-  selectionStyle.textContent = "[data-builder-id][data-sitebuilder-selected]{outline:2px solid #2563eb!important;outline-offset:3px;box-shadow:0 0 0 4px rgb(37 99 235 / .14)!important}[data-builder-id][data-sitebuilder-drop-target]{outline:2px dashed #16a34a!important;outline-offset:3px}";
+  selectionStyle.textContent = `
+    [data-builder-id]{transition:outline-color .12s ease,box-shadow .12s ease}
+    [data-builder-id][data-sitebuilder-selected]{outline:2px solid #2563eb!important;outline-offset:3px;box-shadow:0 0 0 4px rgb(37 99 235 / .14)!important}
+    [data-builder-id][data-sitebuilder-drop-target]{position:relative;outline:2px solid #16a34a!important;outline-offset:3px}
+    [data-builder-id][data-sitebuilder-drop-position=before]::before,[data-builder-id][data-sitebuilder-drop-position=after]::after{content:"";position:absolute;z-index:2147483647;left:-5px;right:-5px;height:3px;border-radius:999px;background:#16a34a;box-shadow:0 0 0 2px rgb(255 255 255 / .9)}
+    [data-builder-id][data-sitebuilder-drop-position=before]::before{top:-6px}
+    [data-builder-id][data-sitebuilder-drop-position=after]::after{bottom:-6px}
+  `;
   document.head.append(selectionStyle);
   const syncSelection = () => {
     document.querySelectorAll<HTMLElement>("[data-builder-id]").forEach((node) => {
@@ -22,12 +50,61 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       else delete node.dataset.sitebuilderSelected;
     });
   };
-  const syncDraggables = () => document.querySelectorAll<HTMLElement>("[data-builder-id]").forEach((node) => { node.draggable = !node.isContentEditable; });
-  const textElement = (node: HTMLElement) => /^(a|button|h[1-6]|label|li|p|span)$/i.test(node.tagName);
+  const syncDraggables = () => document.querySelectorAll<HTMLElement>("[data-builder-id]").forEach((node) => { node.draggable = editMode && !node.isContentEditable; });
+  const selectionItems = () => [...selection].flatMap((id) => {
+    const node = builderNodeById(id);
+    if (!node) return [];
+    const rect = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const label = node.dataset.builderLabel
+      || node.getAttribute("aria-label")
+      || node.textContent?.replace(/\s+/g, " ").trim().slice(0, 56)
+      || node.tagName.toLowerCase();
+    return [{ id, label, tagName: node.tagName.toLowerCase(), textEditable: isTextEditable(node), color: style.color, backgroundColor: style.backgroundColor, rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } }];
+  });
+  const postSelection = () => post({ type: "sitebuilder:select", ids: [...selection], items: selectionItems() });
+  const setSelection = (ids: Iterable<string>) => {
+    selection.clear();
+    for (const id of ids) selection.add(id);
+    syncSelection();
+    postSelection();
+  };
+  const setEditMode = (active: boolean) => {
+    editMode = active;
+    if (!active) {
+      if (editing) commitEditing();
+      selection.clear();
+      syncSelection();
+      postSelection();
+    }
+    syncDraggables();
+  };
   syncDraggables();
   post({ type: "sitebuilder:ready", pageId: options.pageId });
 
   const onClick = (event: MouseEvent) => {
+    const navigation = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sitebuilder-page]") : null;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    const destination = navigation?.dataset.sitebuilderPage
+      ?? (link ? options.pages?.find((page) => page.path === new URL(link.href, location.href).pathname)?.id : undefined);
+    // A page link is an interaction, not an edit target. Holding a modifier
+    // preserves access to link selection when its visual styling is what the
+    // user wants to edit.
+    if (destination && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      post({ type: "sitebuilder:navigate", pageId: destination });
+      return;
+    }
+    const form = event.target instanceof Element ? event.target.closest<HTMLFormElement>("form[data-sitebuilder-form]") : null;
+    if (!editMode) {
+      if (form) {
+        event.preventDefault();
+        const values: Record<string, string> = {};
+        new FormData(form).forEach((value, key) => { values[key] = typeof value === "string" ? value : value.name; });
+        post({ type: "sitebuilder:form-submit", formId: form.dataset.sitebuilderForm || form.id || "form", values });
+      }
+      return;
+    }
     const node = closestBuilderNode(event.target);
     if (node) {
       event.preventDefault();
@@ -40,19 +117,14 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
         selection.add(id);
       }
       syncSelection();
-      post({ type: "sitebuilder:select", ids: [...selection] });
+      postSelection();
       return;
     }
-    const navigation = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sitebuilder-page]") : null;
-    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-    const destination = navigation?.dataset.sitebuilderPage
-      ?? (link ? options.pages?.find((page) => page.path === new URL(link.href, location.href).pathname)?.id : undefined);
     if (destination) {
       event.preventDefault();
       post({ type: "sitebuilder:navigate", pageId: destination });
       return;
     }
-    const form = event.target instanceof Element ? event.target.closest<HTMLFormElement>("form[data-sitebuilder-form]") : null;
     if (form) {
       event.preventDefault();
       const values: Record<string, string> = {};
@@ -61,52 +133,117 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     }
   };
   const onDoubleClick = (event: MouseEvent) => {
+    if (!editMode) return;
     const node = closestBuilderNode(event.target);
-    if (!node || !textElement(node)) return;
+    if (!node || !isTextEditable(node)) return;
     event.preventDefault();
+    beginEditing(node);
+  };
+  const beginEditing = (node: HTMLElement) => {
+    if (!isTextEditable(node)) return;
+    if (editing?.node === node) return;
+    commitEditing();
     const original = node.innerHTML;
+    editing = { node, original };
     node.dataset.sitebuilderOriginalHtml = original;
     node.contentEditable = "true";
     node.draggable = false;
     node.focus();
-    const commit = () => {
-      node.removeEventListener("blur", commit);
-      node.contentEditable = "false";
-      syncDraggables();
-      const html = node.innerHTML;
-      delete node.dataset.sitebuilderOriginalHtml;
-      if (html !== original) post({ type: "sitebuilder:edit-html", id: node.dataset.builderId!, html, scrollY: window.scrollY });
-    };
-    node.addEventListener("blur", commit, { once: true });
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    range.collapse(false);
+    const browserSelection = window.getSelection();
+    browserSelection?.removeAllRanges();
+    browserSelection?.addRange(range);
+    node.addEventListener("blur", commitEditing, { once: true });
   };
+  const commitEditing = () => {
+    if (!editing) return;
+    const { node, original } = editing;
+    editing = undefined;
+    node.contentEditable = "false";
+    syncDraggables();
+    const html = node.innerHTML;
+    delete node.dataset.sitebuilderOriginalHtml;
+    if (html !== original) post({ type: "sitebuilder:edit-html", id: node.dataset.builderId!, html, scrollY: window.scrollY });
+  };
+  const formatEditing = (command: "bold" | "italic") => {
+    if (!editing) return;
+    document.execCommand(command);
+    commitEditing();
+  };
+  const selectedTopLevelNodes = () => [...selection]
+    .map((id) => builderNodeById(id))
+    .filter((node): node is HTMLElement => !!node)
+    .filter((node, _index, nodes) => !nodes.some((other) => other !== node && other.contains(node)));
   const onDragStart = (event: DragEvent) => {
+    if (!editMode) return;
     const node = closestBuilderNode(event.target);
     if (!node || node.isContentEditable) return;
     const id = node.dataset.builderId!;
-    if (!selection.has(id)) { selection.clear(); selection.add(id); syncSelection(); post({ type: "sitebuilder:select", ids: [...selection] }); }
+    if (!selection.has(id)) setSelection([id]);
+    const nodes = selectedTopLevelNodes();
+    dragState = {
+      ids: nodes.map((item) => item.dataset.builderId!),
+      nodes,
+      originals: nodes.map((item) => ({ node: item, parent: item.parentNode!, next: item.nextSibling })),
+    };
     event.dataTransfer?.setData("text/plain", id);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   };
-  const clearDropTarget = () => document.querySelectorAll<HTMLElement>("[data-sitebuilder-drop-target]").forEach((node) => delete node.dataset.sitebuilderDropTarget);
+  const clearDropTarget = () => document.querySelectorAll<HTMLElement>("[data-sitebuilder-drop-target]").forEach((node) => {
+    delete node.dataset.sitebuilderDropTarget;
+    delete node.dataset.sitebuilderDropPosition;
+  });
+  const previewMove = (target: HTMLElement, position: "before" | "after" | "inside") => {
+    if (!dragState) return;
+    if (position === "inside") target.append(...dragState.nodes);
+    else if (position === "before") target.before(...dragState.nodes);
+    else {
+      let anchor: HTMLElement = target;
+      for (const node of dragState.nodes) { anchor.after(node); anchor = node; }
+    }
+    dragState.targetId = target.dataset.builderId;
+    dragState.position = position;
+    // The parent toolbar is absolutely positioned over this iframe. Send the
+    // selected elements' new viewport geometry immediately so it follows the
+    // provisional reflow instead of remaining at the drag's starting point.
+    postSelection();
+  };
   const onDragOver = (event: DragEvent) => {
+    if (!editMode) return;
     const target = closestBuilderNode(event.target);
-    if (!target || selection.has(target.dataset.builderId!)) return;
+    if (!target || !dragState || dragState.ids.includes(target.dataset.builderId!) || dragState.nodes.some((node) => node.contains(target))) return;
     event.preventDefault();
     clearDropTarget();
     target.dataset.sitebuilderDropTarget = "true";
+    const rect = target.getBoundingClientRect();
+    const position = target.dataset.builderDropzone !== undefined && event.clientY > rect.top + rect.height * .28 && event.clientY < rect.bottom - rect.height * .28
+      ? "inside"
+      : event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    target.dataset.sitebuilderDropPosition = position;
+    if (dragState.targetId !== target.dataset.builderId || dragState.position !== position) previewMove(target, position);
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
   };
   const onDrop = (event: DragEvent) => {
     const target = closestBuilderNode(event.target);
+    const plannedTarget = dragState?.targetId;
+    const plannedPosition = dragState?.position;
     clearDropTarget();
-    if (!target || selection.has(target.dataset.builderId!)) return;
+    if (!target || !dragState || !plannedTarget || !plannedPosition) return;
     event.preventDefault();
-    const rect = target.getBoundingClientRect();
-    const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    post({ type: "sitebuilder:move", ids: [...selection], targetId: target.dataset.builderId!, position, scrollY: window.scrollY });
+    dragState.committed = true;
+    post({ type: "sitebuilder:move", ids: dragState.ids, targetId: plannedTarget, position: plannedPosition, scrollY: window.scrollY });
   };
-  const onScroll = () => post({ type: "sitebuilder:scroll", y: window.scrollY });
-  const clearSelection = () => { selection.clear(); syncSelection(); post({ type: "sitebuilder:select", ids: [] }); };
+  const onDragEnd = () => {
+    clearDropTarget();
+    if (dragState && !dragState.committed) {
+      for (const { node, parent, next } of [...dragState.originals].reverse()) parent.insertBefore(node, next);
+    }
+    dragState = undefined;
+  };
+  const onScroll = () => { post({ type: "sitebuilder:scroll", y: window.scrollY }); if (selection.size) postSelection(); };
+  const clearSelection = () => setSelection([]);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       const active = document.activeElement as HTMLElement | null;
@@ -117,22 +254,37 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       clearSelection();
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "b" && (document.activeElement as HTMLElement | null)?.isContentEditable) {
+    if ((event.metaKey || event.ctrlKey) && ["b", "i"].includes(event.key.toLowerCase()) && (document.activeElement as HTMLElement | null)?.isContentEditable) {
       event.preventDefault();
-      document.execCommand("bold");
+      document.execCommand(event.key.toLowerCase() === "b" ? "bold" : "italic");
     }
   };
   const onMessage = (event: MessageEvent) => {
-    const data = event.data as { type?: unknown; y?: unknown };
+    const data = event.data as { type?: unknown; y?: unknown; id?: unknown; command?: unknown; active?: unknown; ids?: unknown; property?: unknown; value?: unknown; src?: unknown };
     if (event.source === window.parent && data?.type === "sitebuilder:restore-scroll" && typeof data.y === "number") window.scrollTo({ top: data.y });
     if (event.source === window.parent && data?.type === "sitebuilder:clear-selection") clearSelection();
+    if (event.source === window.parent && data?.type === "sitebuilder:set-edit-mode" && typeof data.active === "boolean") setEditMode(data.active);
+    if (event.source === window.parent && data?.type === "sitebuilder:begin-edit" && typeof data.id === "string") {
+      const node = builderNodeById(data.id);
+      if (node) beginEditing(node);
+    }
+    if (event.source === window.parent && data?.type === "sitebuilder:format-text" && (data.command === "bold" || data.command === "italic")) formatEditing(data.command);
+    if (event.source === window.parent && data?.type === "sitebuilder:apply-style" && Array.isArray(data.ids)
+      && data.ids.every((id) => typeof id === "string") && typeof data.property === "string" && typeof data.value === "string") {
+      for (const id of data.ids) builderNodeById(id)?.style.setProperty(data.property, data.value);
+      if (selection.size) postSelection();
+    }
+    if (event.source === window.parent && data?.type === "sitebuilder:set-image" && typeof data.id === "string" && typeof data.src === "string") {
+      const image = builderNodeById(data.id);
+      if (image?.matches("img")) image.setAttribute("src", data.src);
+    }
   };
   document.addEventListener("click", onClick, true);
   document.addEventListener("dblclick", onDoubleClick, true);
   document.addEventListener("dragstart", onDragStart, true);
   document.addEventListener("dragover", onDragOver, true);
   document.addEventListener("drop", onDrop, true);
-  document.addEventListener("dragend", clearDropTarget, true);
+  document.addEventListener("dragend", onDragEnd, true);
   window.addEventListener("scroll", onScroll, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("message", onMessage);
@@ -142,7 +294,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     document.removeEventListener("dragstart", onDragStart, true);
     document.removeEventListener("dragover", onDragOver, true);
     document.removeEventListener("drop", onDrop, true);
-    document.removeEventListener("dragend", clearDropTarget, true);
+    document.removeEventListener("dragend", onDragEnd, true);
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("message", onMessage);
