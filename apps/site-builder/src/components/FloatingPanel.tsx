@@ -2,6 +2,8 @@ import { Maximize2, MessageCircle, Minimize2, Plus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useEscapeDismiss } from "@/lib/useEscapeDismiss";
+import { useAgenticReferenceStore } from "@/store/agenticReferenceStore";
 
 type Size = { width: number };
 type Position = { left: number };
@@ -74,17 +76,17 @@ export function FloatingPanel({ boundsRef, children, onNewChat }: { boundsRef: R
     if (minimized) launcherRef.current?.focus();
   }, [minimized]);
 
-  // AgenticPreview dispatches this only after Ask AI has collected a valid
+  useEscapeDismiss(!minimized, () => setMinimized(true));
+
+  // AgenticPreview sets this only after Ask AI has collected a valid
   // selected-element reference. Open the dock before Composer receives that
   // reference so its existing focus handoff lands in a visible assistant.
+  const agenticReference = useAgenticReferenceStore((state) => state.reference);
   useEffect(() => {
-    const openForEditorReference = () => {
-      setMinimized(false);
-      requestAnimationFrame(() => panelRef.current?.focus());
-    };
-    document.addEventListener("sitebuilder:agentic-reference", openForEditorReference);
-    return () => document.removeEventListener("sitebuilder:agentic-reference", openForEditorReference);
-  }, []);
+    if (!agenticReference) return;
+    setMinimized(false);
+    requestAnimationFrame(() => panelRef.current?.focus());
+  }, [agenticReference]);
 
   const toggleMinimized = () => {
     setMinimized((current) => !current);
@@ -152,7 +154,6 @@ export function FloatingPanel({ boundsRef, children, onNewChat }: { boundsRef: R
         className={cn("absolute z-30 flex overflow-hidden border border-border/80 bg-background/88 shadow-[0_22px_65px_-28px_rgba(0,0,0,0.38)] backdrop-blur-xl transition-[opacity,transform,width,height] duration-200 motion-reduce:transition-none", isDesktop ? "rounded-3xl" : "inset-x-0 bottom-0 rounded-t-3xl border-x-0 border-b-0", minimized && "pointer-events-none translate-y-3 opacity-0")}
         style={isDesktop ? { width: size.width, height: "min(78%, 680px)", left: position?.left ?? EDGE, bottom: EDGE } : { height: "min(68dvh, 560px)" }}
         aria-label="Chat workspace"
-        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setMinimized(true); } }}
       >
         <div className="flex min-h-0 flex-1 flex-col">
           <div onPointerDown={startDrag} onPointerMove={drag} onPointerUp={stopDrag} className={cn("flex shrink-0 touch-none items-center justify-between border-b border-border/70 px-3 py-2", isDesktop && "cursor-grab active:cursor-grabbing")}>

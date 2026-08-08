@@ -11,6 +11,7 @@ import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
 import { bestIntersectingSection } from "@/editor/selection";
 import { AgenticPreview } from "@/preview/AgenticPreview";
 import { FloatingPanel } from "@/components/FloatingPanel";
+import { useEscapeDismiss } from "@/lib/useEscapeDismiss";
 
 export function Builder() {
   const activeSession = useSessionsStore((state) =>
@@ -71,15 +72,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
     return () => document.removeEventListener("fullscreenchange", syncFullscreenState);
   }, []);
 
-  useEffect(() => {
-    const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && document.fullscreenElement === previewFullscreenRef.current) {
-        void document.exitFullscreen();
-      }
-    };
-    window.addEventListener("keydown", dismissOnEscape);
-    return () => window.removeEventListener("keydown", dismissOnEscape);
-  }, []);
+  useEscapeDismiss(isPreviewFullscreen, () => void document.exitFullscreen());
 
   const togglePreviewFullscreen = async () => {
     if (document.fullscreenElement === previewFullscreenRef.current) {

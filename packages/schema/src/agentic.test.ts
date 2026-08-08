@@ -14,6 +14,7 @@ describe("agentic contracts", () => {
       { id: "home", path: "/", title: "Home", file: "pages/../secret.html" },
     ] })).toBe(false);
     expect(isPreviewRuntimeEvent({ type: "sitebuilder:move", ids: ["a"], targetId: "b", position: "top" })).toBe(false);
+    expect(isPreviewRuntimeEvent({ type: "sitebuilder:escape" })).toBe(true);
     expect(isEditorCommand({ type: "set-html", id: "headline", html: "Hello <strong>there</strong>" })).toBe(true);
     expect(isEditorCommand({ type: "set-image", id: "photo", src: 4 })).toBe(false);
   });

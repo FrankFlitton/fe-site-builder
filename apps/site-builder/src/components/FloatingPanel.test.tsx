@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
+import { useAgenticReferenceStore } from "@/store/agenticReferenceStore";
 import { FloatingPanel } from "./FloatingPanel";
 
 function Harness({ onNewChat }: { onNewChat?: () => void }) {
@@ -9,7 +10,10 @@ function Harness({ onNewChat }: { onNewChat?: () => void }) {
   return <div ref={boundsRef} className="relative h-160 w-240"><FloatingPanel boundsRef={boundsRef} onNewChat={onNewChat}><p>Thread content</p></FloatingPanel></div>;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useAgenticReferenceStore.setState({ reference: null });
+});
 
 describe("FloatingPanel", () => {
   it("minimizes to a launcher, restores, and handles Escape", async () => {
@@ -51,7 +55,7 @@ describe("FloatingPanel", () => {
     const dock = screen.getByTestId("floating-chat-dock");
 
     await user.click(screen.getByRole("button", { name: "Minimize chat" }));
-    act(() => { document.dispatchEvent(new CustomEvent("sitebuilder:agentic-reference", { detail: { elements: [] } })); });
+    act(() => { useAgenticReferenceStore.getState().setReference({ pageId: "page", pageTitle: "Page", elements: [] }); });
 
     expect(dock).not.toHaveAttribute("data-minimized");
   });

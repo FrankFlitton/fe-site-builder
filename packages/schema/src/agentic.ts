@@ -64,7 +64,9 @@ export type PreviewRuntimeEvent =
   | { type: "sitebuilder:edit-html"; id: string; html: string; scrollY?: number }
   | { type: "sitebuilder:scroll"; y: number }
   | { type: "sitebuilder:navigate"; pageId: string }
-  | { type: "sitebuilder:form-submit"; formId: string; values: Record<string, string> };
+  | { type: "sitebuilder:form-submit"; formId: string; values: Record<string, string> }
+  /** Escape pressed inside the iframe with nothing local left to dismiss — hand off to the parent's overlay stack. */
+  | { type: "sitebuilder:escape" };
 
 export type EditorCommand =
   | { type: "set-style"; ids: string[]; property: string; value: string }
@@ -96,6 +98,7 @@ export function isPreviewRuntimeEvent(value: unknown): value is PreviewRuntimeEv
   switch (value.type) {
     case "sitebuilder:ready":
     case "sitebuilder:navigate": return typeof value.pageId === "string";
+    case "sitebuilder:escape": return true;
     case "sitebuilder:select": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string")
       && (value.items === undefined || (Array.isArray(value.items) && value.items.every((item) => isRecord(item)
         && typeof item.id === "string" && typeof item.label === "string" && typeof item.tagName === "string"

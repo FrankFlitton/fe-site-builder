@@ -47,6 +47,29 @@ describe("preview runtime", () => {
     postMessage.mockRestore();
   });
 
+  it("clears a local selection on Escape without forwarding, but hands off to the parent once there's nothing left locally", () => {
+    document.body.innerHTML = '<p data-builder-id="headline">Before</p>';
+    const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => undefined);
+    const stop = installPreviewRuntime({ pageId: "home", parentOrigin: "https://builder.test" });
+    window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: { type: "sitebuilder:set-edit-mode", active: true } }));
+    const headline = document.querySelector<HTMLElement>("[data-builder-id='headline']")!;
+    headline.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    postMessage.mockClear();
+
+    // A selection exists locally — Escape clears it here and does not hand off.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "sitebuilder:select", ids: [] }), "https://builder.test");
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "sitebuilder:escape" }), "https://builder.test");
+    postMessage.mockClear();
+
+    // Nothing left locally — the next Escape (e.g. focus still inside the
+    // iframe, which never sees a parent-window keydown) hands off instead.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(postMessage).toHaveBeenCalledWith({ type: "sitebuilder:escape" }, "https://builder.test");
+    stop();
+    postMessage.mockRestore();
+  });
+
   it("navigates an ordinary menu link when embedded, and reserves modified clicks for selection", () => {
     document.body.innerHTML = '<a href="/contact" data-builder-id="contact-link">Contact</a>';
     // Fake a real parent frame — this is the one behavior that only fires

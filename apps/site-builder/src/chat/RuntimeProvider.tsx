@@ -23,6 +23,7 @@ import {
   toBrandCapsule,
 } from "@fe-site-builder/schema";
 import { convertMessage } from "@/chat/convertMessage";
+import { useAgenticDraftStore } from "@/store/agenticDraftStore";
 import { agenticActivityDetail, agenticActivityLabel, agenticRevisionFromEvent, agenticTitleFromPrompt, withPromotedRevision } from "@/chat/agenticActivity";
 
 // Shown until the first section streams in — real per-section progress
@@ -163,7 +164,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       await apiClient.generate(resolvedChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
         if (!draftStarted) {
           draftStarted = true;
-          document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-start", { detail: { chatId: resolvedChatId } }));
+          useAgenticDraftStore.getState().startDraft(resolvedChatId);
         }
         const data = event.data as { text?: unknown; name?: unknown; input?: unknown };
         // The SDK's visible narration, status updates, and tool calls are
@@ -198,7 +199,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           // Read-only tools (Glob/Grep/Read) don't change staged output —
           // only reload the preview for the two that write files.
           if (data.name === "Write" || data.name === "Edit") {
-            document.dispatchEvent(new CustomEvent("sitebuilder:agentic-draft-update", { detail: { chatId: resolvedChatId } }));
+            useAgenticDraftStore.getState().bumpDraft(resolvedChatId);
           }
         }
         if (event.type === "agentic-revision") {
@@ -242,9 +243,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
       finishGeneration(sessionId, assistantMessage.id, "error", cancelled ? "Generation cancelled" : "Agentic generation failed");
     } finally {
-      if (apiChatId) document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-end", {
-        detail: { chatId: apiChatId, promotedRevision },
-      }));
+      if (apiChatId) useAgenticDraftStore.getState().endDraft(apiChatId, promotedRevision);
       setIsRunning(false);
       abortRef.current = null;
       queueController.notifyIdle();

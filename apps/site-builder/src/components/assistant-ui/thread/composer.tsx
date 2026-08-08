@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSelectionStore } from "@/store/selectionStore";
 import { useSessionsStore } from "@/store/sessions";
+import { useAgenticReferenceStore } from "@/store/agenticReferenceStore";
 import { useMarketingBriefStore } from "@/store/marketingBriefStore";
 import { useModelStore } from "@/store/modelStore";
 import { AGENT_MODEL_OPTIONS, MODEL_OPTIONS } from "@/llm/models";
@@ -77,32 +78,24 @@ const ComposerSelectionFocus: FC<{ targetLabel?: string }> = ({ targetLabel }) =
 /** Receives an editor handoff without coupling the cross-origin iframe to assistant-ui. */
 const AgenticReferenceFocus: FC = () => {
   const { setText, value } = unstable_useComposerInput();
+  const reference = useAgenticReferenceStore((state) => state.reference);
+  const clearReference = useAgenticReferenceStore((state) => state.clearReference);
 
   useEffect(() => {
-    const referenceSelection = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      if (typeof detail !== "object" || detail === null) return;
-      const reference = detail as { pageId?: unknown; pageTitle?: unknown; elements?: unknown };
-      if (typeof reference.pageId !== "string" || typeof reference.pageTitle !== "string"
-        || !Array.isArray(reference.elements) || !reference.elements.every((element) => typeof element === "object" && element !== null
-          && typeof (element as { id?: unknown }).id === "string" && typeof (element as { label?: unknown }).label === "string"
-          && typeof (element as { tagName?: unknown }).tagName === "string")) return;
-      // assistant-ui Directive Text syntax keeps the compact, friendly label
-      // visible to a person while preserving the stable builder id the agent
-      // must use to address the actual HTML node.
-      const directives = reference.elements.map((element) => {
-        const { id, label, tagName } = element as { id: string; label: string; tagName: string };
-        const safeId = id.replace(/[^A-Za-z0-9_-]/g, "");
-        const safeLabel = `${tagName} · ${label}`.replace(/[\[\]{}\r\n]/g, " ").trim().slice(0, 72);
-        return safeId ? `:node[${safeLabel}]{id=${safeId}}` : "";
-      }).filter(Boolean).join(" ");
-      if (!directives) return;
-      setText(value ? `${value}\n\n${directives} ` : `${directives} `);
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus());
-    };
-    document.addEventListener("sitebuilder:agentic-reference", referenceSelection);
-    return () => document.removeEventListener("sitebuilder:agentic-reference", referenceSelection);
-  }, [setText, value]);
+    if (!reference) return;
+    // assistant-ui Directive Text syntax keeps the compact, friendly label
+    // visible to a person while preserving the stable builder id the agent
+    // must use to address the actual HTML node.
+    const directives = reference.elements.map((element) => {
+      const safeId = element.id.replace(/[^A-Za-z0-9_-]/g, "");
+      const safeLabel = `${element.tagName} · ${element.label}`.replace(/[\[\]{}\r\n]/g, " ").trim().slice(0, 72);
+      return safeId ? `:node[${safeLabel}]{id=${safeId}}` : "";
+    }).filter(Boolean).join(" ");
+    clearReference();
+    if (!directives) return;
+    setText(value ? `${value}\n\n${directives} ` : `${directives} `);
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus());
+  }, [reference, clearReference, setText, value]);
 
   return null;
 };

@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgenticArtifact } from "@fe-site-builder/schema";
+import { useAgenticDraftStore } from "@/store/agenticDraftStore";
+import { useEscapeStackStore } from "@/store/escapeStackStore";
 import { AgenticPreview } from "./AgenticPreview";
 
 const revision: AgenticArtifact = {
@@ -30,7 +32,10 @@ function EditorPreviewHarness({ onArtifactChange }: { onArtifactChange: (artifac
   }} />;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useAgenticDraftStore.setState({ byChat: {} });
+});
 
 describe("AgenticPreview promotion handoff", () => {
   it("keeps the selected-element toolbar focused on editing controls", () => {
@@ -61,18 +66,34 @@ describe("AgenticPreview promotion handoff", () => {
     expect(screen.getByRole("button", { name: /edit/i })).toBeInTheDocument();
   });
 
+  it("dismisses the top of the shared escape stack when the iframe hands off an Escape it had nothing local to use", () => {
+    render(<AgenticPreview chatId="chat" artifact={revision} editing />);
+    const frame = screen.getByTitle("Agentic preview: Home");
+    const dismiss = vi.fn();
+    useEscapeStackStore.getState().push({ id: "other-overlay", dismiss });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "null",
+        source: (frame as HTMLIFrameElement).contentWindow,
+        data: { type: "sitebuilder:escape" },
+      }));
+    });
+
+    expect(dismiss).toHaveBeenCalledOnce();
+    useEscapeStackStore.getState().remove("other-overlay");
+  });
+
   it("holds the draft iframe until its promoted revision reaches the preview", async () => {
     const view = render(<AgenticPreview chatId="chat" editing={false} />);
 
     act(() => {
-      document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-start", { detail: { chatId: "chat" } }));
+      useAgenticDraftStore.getState().startDraft("chat");
     });
     expect(screen.getByTitle("Agentic preview: generating")).toBeInTheDocument();
 
     act(() => {
-      document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-end", {
-        detail: { chatId: "chat", promotedRevision: 1 },
-      }));
+      useAgenticDraftStore.getState().endDraft("chat", 1);
     });
     // The SSE stream has ended, but React has not received the versioned
     // artifact yet. Keep the focused draft instead of showing the empty

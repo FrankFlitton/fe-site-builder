@@ -2,8 +2,6 @@ import type { AgenticArtifact, PreviewRuntimeEvent } from "@fe-site-builder/sche
 
 export type SelectionItem = NonNullable<Extract<PreviewRuntimeEvent, { type: "sitebuilder:select" }>["items"]>[number];
 
-export type DraftEventDetail = { chatId: string; promotedRevision?: number };
-
 const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
 
 export function previewUrl(chatId: string, revision: number | "draft", pageId?: string): string {

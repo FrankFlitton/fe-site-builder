@@ -314,11 +314,19 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       const active = document.activeElement as HTMLElement | null;
+      // The iframe is a separate browsing context: once focus moves inside
+      // it (e.g. clicking to select a node), Escape never reaches the
+      // parent window's keydown listener at all. Handle it here only when
+      // there's actually local state to dismiss; otherwise hand off to the
+      // parent's overlay stack so it gets a turn instead of the keypress
+      // silently vanishing into the iframe every time.
+      const hadLocalState = selection.size > 0 || !!active?.isContentEditable;
       if (active?.isContentEditable) {
         active.innerHTML = active.dataset.sitebuilderOriginalHtml ?? active.innerHTML;
         active.blur();
       }
       clearSelection();
+      if (!hadLocalState) post({ type: "sitebuilder:escape" });
       return;
     }
     if ((event.metaKey || event.ctrlKey) && ["b", "i"].includes(event.key.toLowerCase()) && (document.activeElement as HTMLElement | null)?.isContentEditable) {
