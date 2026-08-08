@@ -174,8 +174,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     abortRef.current = controller;
     setIsRunning(true);
     queueController.notifyBusy();
+    // Read by the finally block below to tell AgenticPreview the run is over,
+    // even on an error/cancel path where apiChatId was resolved but the try
+    // block never reached its normal end.
+    let apiChatId: string | undefined = session.apiChatId;
     try {
-      let apiChatId = session.apiChatId;
       if (!apiChatId) {
         const remote = await apiClient.createChat(nextTitle, "agentic");
         apiChatId = remote.id;
@@ -183,11 +186,28 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       } else if (nextTitle !== session.title) {
         await apiClient.renameChat(apiChatId, nextTitle);
       }
+      // A `const` alias so TS keeps the narrowed `string` type inside the
+      // closures below — `apiChatId` itself stays `let` for the finally block.
+      const resolvedChatId = apiChatId;
       // SQLite is canonical for the agentic path. The API reloads this record
       // below, immediately before invoking Claude, rather than trusting a
       // browser-supplied generation prompt as the source of business facts.
       await apiClient.saveBusinessContext(useBrandStore.getState().profile);
-      await apiClient.generate(apiChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
+      // AgenticPreview watches the agent's staging directory directly while
+      // it works (see the "sitebuilder:agentic-draft-update" dispatch below)
+      // rather than waiting for the single "agentic-revision" event at the
+      // end — that's the only thing that otherwise updates the preview, so
+      // without this the panel sits static through the whole run. Dispatched
+      // on the first SSE event rather than eagerly here: the API creates the
+      // staging directory before it writes *any* event to the stream, so
+      // waiting for one guarantees the directory exists once the draft
+      // preview asks for it — firing this any earlier raced a real 404.
+      let draftStarted = false;
+      await apiClient.generate(resolvedChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
+        if (!draftStarted) {
+          draftStarted = true;
+          document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-start", { detail: { chatId: resolvedChatId } }));
+        }
         const data = event.data as { text?: unknown; name?: unknown; input?: unknown };
         // The SDK's visible narration, status updates, and tool calls are
         // durable activity records. They stay separate from the final reply,
@@ -214,15 +234,20 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             label: `Used tool: ${data.name}`,
             detail: agenticActivityDetail(data.input),
           });
+          // Read-only tools (Glob/Grep/Read) don't change staged output —
+          // only reload the preview for the two that write files.
+          if (data.name === "Write" || data.name === "Edit") {
+            document.dispatchEvent(new CustomEvent("sitebuilder:agentic-draft-update", { detail: { chatId: resolvedChatId } }));
+          }
         }
         if (event.type === "agentic-revision") {
-          void apiClient.getChat(apiChatId).then((remote) => {
-            if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, apiChatId);
+          void apiClient.getChat(resolvedChatId).then((remote) => {
+            if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, resolvedChatId);
           });
         }
       });
-      const remote = await apiClient.getChat(apiChatId);
-      if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, apiChatId);
+      const remote = await apiClient.getChat(resolvedChatId);
+      if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, resolvedChatId);
       updateMessageContent(sessionId, assistantMessage.id, "Your agentic HTML site is ready to review.");
       finishGeneration(sessionId, assistantMessage.id, "complete", "Agentic revision ready");
     } catch (error) {
@@ -238,6 +263,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
       finishGeneration(sessionId, assistantMessage.id, "error", cancelled ? "Generation cancelled" : "Agentic generation failed");
     } finally {
+      if (apiChatId) document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-end", { detail: { chatId: apiChatId } }));
       setIsRunning(false);
       abortRef.current = null;
       queueController.notifyIdle();

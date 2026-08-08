@@ -323,5 +323,14 @@ export function previewRuntimeSource(options: RuntimeOptions): string {
   const encoded = JSON.stringify(options).replace(/</g, "\\u003c");
   // `installPreviewRuntime` deliberately closes over nothing, so its emitted
   // function body is the single executable payload injected into a preview.
-  return `(${installPreviewRuntime.toString()})(${encoded});`;
+  //
+  // Under esbuild/tsx's dev transform (name-preservation), every named
+  // function inside gets wrapped in a call to a synthesized `__name(fn,
+  // "name")` helper hoisted to the *module's* top level — outside this one
+  // function. `.toString()` only captures the function's own body, so that
+  // helper is absent once it's extracted and run standalone, and the whole
+  // script throws "__name is not defined" before it installs anything. Shim
+  // it locally; a plain `tsc` build never emits these calls, so this is a
+  // no-op there.
+  return `function __name(fn){return fn}\n(${installPreviewRuntime.toString()})(${encoded});`;
 }

@@ -355,6 +355,13 @@ function applyEditorCommandToHtml(html: string, command: EditorCommand): string 
 
 /** A filesystem project transaction: copy active -> stage -> validate -> atomic rename -> SQLite promotion. */
 export class AgenticProjectService {
+  // The most recent staging directory per chat, live while a generation or
+  // edit is in flight — lets a caller preview the agent's unvalidated,
+  // in-progress work (see currentStagingDirectory) without waiting for it to
+  // be promoted. Single most-recent entry is enough: this app never runs two
+  // generations for the same chat concurrently.
+  private readonly activeStaging = new Map<string, string>();
+
   constructor(private readonly root: string, private readonly storage: SiteBuilderStorage) {}
 
   async createStaging(chatId: string, expectedRevision?: number): Promise<{ path: string; baseRevision: number }> {
@@ -364,7 +371,19 @@ export class AgenticProjectService {
     const staging = join(this.root, chatId, ".staging", randomUUID());
     await mkdir(staging, { recursive: true });
     if (active) await cp(projectPath(this.root, chatId, active.revision), staging, { recursive: true });
+    this.activeStaging.set(chatId, staging);
     return { path: staging, baseRevision };
+  }
+
+  /** The live staging directory for a chat's in-progress generation or edit, if any. */
+  currentStagingDirectory(chatId: string): string | undefined {
+    return this.activeStaging.get(chatId);
+  }
+
+  /** Deletes an abandoned staging directory and clears it from the live-preview map. */
+  async discardStaging(chatId: string, path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true });
+    if (this.activeStaging.get(chatId) === path) this.activeStaging.delete(chatId);
   }
 
   async seed(chatId: string, manifest: AgenticManifest, pages: Record<string, string>): Promise<AgenticRevision> {
@@ -388,6 +407,7 @@ export class AgenticProjectService {
     const record: AgenticRevision = { chatId, revision, manifest, hash: await digestDirectory(destination), source, createdAt: new Date().toISOString() };
     try { this.storage.promoteRevision(record, expectedRevision); }
     catch (error) { await rm(destination, { recursive: true, force: true }); throw error; }
+    if (this.activeStaging.get(chatId) === staging) this.activeStaging.delete(chatId);
     return record;
   }
 
@@ -412,7 +432,7 @@ export class AgenticProjectService {
       await writeFile(filename, html);
       return await this.promoteStaging(chatId, path, baseRevision, "editor");
     } catch (error) {
-      await rm(path, { recursive: true, force: true });
+      await this.discardStaging(chatId, path);
       throw error;
     }
   }

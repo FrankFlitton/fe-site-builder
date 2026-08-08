@@ -10,13 +10,16 @@ type SelectionItem = NonNullable<Extract<PreviewRuntimeEvent, { type: "sitebuild
 
 const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
 
-function previewUrl(chatId: string, revision: number, pageId: string): string {
+function previewUrl(chatId: string, revision: number | "draft", pageId?: string): string {
   const host = new URL(previewOrigin);
+  const suffix = pageId ? `/${encodeURIComponent(pageId)}` : "";
   if (host.hostname === "localhost") {
-    return `${host.protocol}//${chatId}--${revision}.localhost${host.port ? `:${host.port}` : ""}/${encodeURIComponent(pageId)}`;
+    return `${host.protocol}//${chatId}--${revision}.localhost${host.port ? `:${host.port}` : ""}${suffix}`;
   }
-  return `${previewOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${encodeURIComponent(pageId)}`;
+  return `${previewOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${pageId ? encodeURIComponent(pageId) : ""}`;
 }
+
+type DraftEventDetail = { chatId: string };
 
 function readImageAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -50,6 +53,36 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
   const [reloadKey, setReloadKey] = useState(0);
   const [pendingCommands, setPendingCommands] = useState<EditorCommand[]>([]);
   const [viewedRevision, setViewedRevision] = useState<number | undefined>(artifact?.activeRevision);
+  // While the agent is generating, watch its staging directory directly
+  // instead of the last-promoted revision — see the "sitebuilder:agentic-*"
+  // CustomEvents dispatched by RuntimeProvider as the run progresses.
+  const [draftActive, setDraftActive] = useState(false);
+  const [draftReloadKey, setDraftReloadKey] = useState(0);
+  useEffect(() => {
+    const isThisChat = (detail: unknown): detail is DraftEventDetail =>
+      typeof detail === "object" && detail !== null && "chatId" in detail && (detail as DraftEventDetail).chatId === chatId;
+    const onStart = (event: Event) => {
+      if (!isThisChat((event as CustomEvent).detail)) return;
+      setDraftActive(true);
+      setDraftReloadKey((value) => value + 1);
+    };
+    const onUpdate = (event: Event) => {
+      if (!isThisChat((event as CustomEvent).detail)) return;
+      setDraftReloadKey((value) => value + 1);
+    };
+    const onEnd = (event: Event) => {
+      if (!isThisChat((event as CustomEvent).detail)) return;
+      setDraftActive(false);
+    };
+    document.addEventListener("sitebuilder:agentic-generation-start", onStart);
+    document.addEventListener("sitebuilder:agentic-draft-update", onUpdate);
+    document.addEventListener("sitebuilder:agentic-generation-end", onEnd);
+    return () => {
+      document.removeEventListener("sitebuilder:agentic-generation-start", onStart);
+      document.removeEventListener("sitebuilder:agentic-draft-update", onUpdate);
+      document.removeEventListener("sitebuilder:agentic-generation-end", onEnd);
+    };
+  }, [chatId]);
   // Once a new revision is promoted, follow it into view — but only for a
   // viewer who was already on the latest one. Someone deliberately browsing
   // an older revision shouldn't get yanked away mid-review.
@@ -196,6 +229,20 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
     const selectionTop = frameRect.top - containerRect.top + primaryItem.rect.top;
     return { left, top: Math.max(8, selectionTop - 52) };
   }, [primaryItem, selectionItems.length]);
+
+  if (draftActive && chatId) {
+    // No committed manifest to resolve a page title or list from yet — the
+    // server falls back to the draft manifest's entryPageId on an empty path.
+    const draftSrc = `${previewUrl(chatId, "draft")}?reload=${draftReloadKey}`;
+    return <div className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
+      <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
+        <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
+        <span className="font-medium text-foreground">Generating…</span>
+        <span>the preview updates as the agent writes each file</span>
+      </div>
+      <iframe src={draftSrc} title="Agentic preview: generating" sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white shadow-sm" />
+    </div>;
+  }
 
   if (!src || !page) return <div className="grid min-h-0 flex-1 place-items-center bg-muted/30 p-8 text-center text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</div>;
   const sortedRevisions = [...(artifact?.revisions ?? [])].sort((a, b) => b.revision - a.revision);

@@ -23,6 +23,42 @@ describe("validateStaticProject", () => {
   });
 });
 
+describe("live staging preview", () => {
+  it("tracks a staging directory while it is in flight and clears it once promoted", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-staging-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    expect(service.currentStagingDirectory("chat")).toBeUndefined();
+
+    const { path, baseRevision } = await service.createStaging("chat", 0);
+    expect(service.currentStagingDirectory("chat")).toBe(path);
+
+    await writeFile(join(path, "manifest.json"), JSON.stringify({ version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }));
+    await mkdir(join(path, "pages"));
+    await writeFile(join(path, "pages/home.html"), '<main data-builder-id="hero">Hi</main>');
+    await service.promoteStaging("chat", path, baseRevision, "agent");
+
+    expect(service.currentStagingDirectory("chat")).toBeUndefined();
+    storage.close();
+  });
+
+  it("discards a staging directory and clears it from the live-preview map", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-staging-discard-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    const { path } = await service.createStaging("chat", 0);
+    expect(service.currentStagingDirectory("chat")).toBe(path);
+
+    await service.discardStaging("chat", path);
+
+    expect(service.currentStagingDirectory("chat")).toBeUndefined();
+    await expect(readFile(join(path, "manifest.json"), "utf8")).rejects.toThrow();
+    storage.close();
+  });
+});
+
 describe("flow-layout editing", () => {
   it("persists a move as a new revision", async () => {
     const root = await mkdtemp(join(tmpdir(), "agentic-move-"));

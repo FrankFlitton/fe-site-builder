@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { extname, join, resolve } from "node:path";
 import { AgenticProjectService, ProjectValidationError, type AgentRunner } from "@fe-site-builder/agentic-engine";
 import { previewRuntimeSource } from "@fe-site-builder/preview-runtime";
-import { isAgenticManifest, isBrandProfile, isEditorCommand, type AgenticRevision, type GenerationMode } from "@fe-site-builder/schema";
+import { isAgenticManifest, isBrandProfile, isEditorCommand, type AgenticManifest, type AgenticRevision, type GenerationMode } from "@fe-site-builder/schema";
 import { RevisionConflictError, SiteBuilderStorage } from "@fe-site-builder/storage";
 
 type ApiOptions = {
@@ -34,11 +34,11 @@ async function body(request: IncomingMessage): Promise<unknown> {
 function record(value: unknown): Record<string, unknown> | undefined { return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined; }
 function mime(path: string): string { return ({ ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2" } as Record<string, string>)[extname(path)] ?? "application/octet-stream"; }
 
-function revisionHost(host: string | undefined): { chatId: string; revision: number } | undefined {
+function revisionHost(host: string | undefined): { chatId: string; revision: number | "draft" } | undefined {
   const hostname = host?.split(":")[0]?.toLowerCase();
-  const match = /^([0-9a-f-]+)--([1-9]\d*)\.localhost$/.exec(hostname ?? "");
+  const match = /^([0-9a-f-]+)--(draft|[1-9]\d*)\.localhost$/.exec(hostname ?? "");
   if (!match) return undefined;
-  return { chatId: match[1], revision: Number(match[2]) };
+  return { chatId: match[1], revision: match[2] === "draft" ? "draft" : Number(match[2]) };
 }
 
 function injectPreviewRuntime(source: string, runtime: string, baseHref?: string): string {
@@ -56,10 +56,39 @@ function injectPreviewRuntime(source: string, runtime: string, baseHref?: string
 export function createApiServer(options: ApiOptions) {
   const storage = options.storage ?? new SiteBuilderStorage(join(options.dataDirectory, "site-builder.sqlite"));
   const projects = new AgenticProjectService(join(options.dataDirectory, "chat-projects"), storage);
-  const servePreview = async (response: ServerResponse, chatId: string, revision: number, pageOrAsset: string | undefined, rest: string[], baseHref?: string): Promise<void> => {
-    const base = projects.revisionDirectory(chatId, revision);
-    const active = storage.listRevisions(chatId).find((item) => item.revision === revision);
-    if (!active || !Number.isSafeInteger(revision) || revision < 1) return json(response, 404, { error: "Preview revision not found" });
+  // Shown in the draft iframe the instant a generation starts, before the
+  // agent has written anything a real preview could render — a brand-new
+  // chat's staging directory starts out completely empty (an existing
+  // chat's is seeded with a copy of its last revision instead, so this only
+  // ever appears for a chat's very first run). Replaced the moment the
+  // agent's first Write lands and the panel reloads.
+  const draftStub = (response: ServerResponse): void => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end("<!doctype html><html><body style=\"margin:0;height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;color:#9ca3af;background:#fafafa\"><p>Generating your site…</p></body></html>");
+  };
+  const servePreview = async (response: ServerResponse, chatId: string, revision: number | "draft", pageOrAsset: string | undefined, rest: string[], baseHref?: string): Promise<void> => {
+    const isDraft = revision === "draft";
+    let base: string;
+    let manifest: AgenticManifest;
+    if (isDraft) {
+      // The agent's staging directory for its in-progress run — unvalidated,
+      // and overwritten file-by-file as it works. See AgenticProjectService's
+      // activeStaging map. Read fresh on every request; there's no promoted
+      // SQLite row to consult here.
+      const staging = projects.currentStagingDirectory(chatId);
+      if (!staging) return draftStub(response);
+      base = staging;
+      let parsed: unknown;
+      try { parsed = JSON.parse(await readFile(join(base, "manifest.json"), "utf8")); }
+      catch { return draftStub(response); }
+      if (!isAgenticManifest(parsed)) return draftStub(response);
+      manifest = parsed;
+    } else {
+      base = projects.revisionDirectory(chatId, revision);
+      const active = storage.listRevisions(chatId).find((item) => item.revision === revision);
+      if (!active || !Number.isSafeInteger(revision) || revision < 1) return json(response, 404, { error: "Preview revision not found" });
+      manifest = active.manifest;
+    }
     if (pageOrAsset === "assets" || pageOrAsset === "styles") {
       const relativePath = [pageOrAsset, ...rest].join("/");
       const target = resolve(base, relativePath);
@@ -70,12 +99,14 @@ export function createApiServer(options: ApiOptions) {
       return;
     }
     const requestedPath = `/${[pageOrAsset, ...rest].join("/")}`;
-    const page = active.manifest.pages.find((candidate) => candidate.id === pageOrAsset || candidate.path === requestedPath)
-      ?? (pageOrAsset === undefined ? active.manifest.pages.find((candidate) => candidate.id === active.manifest.entryPageId) : undefined);
-    if (!page) return json(response, 404, { error: "Preview page not found" });
-    const source = await readFile(join(base, page.file), "utf8");
+    const page = manifest.pages.find((candidate) => candidate.id === pageOrAsset || candidate.path === requestedPath)
+      ?? (pageOrAsset === undefined ? manifest.pages.find((candidate) => candidate.id === manifest.entryPageId) : undefined);
+    if (!page) return isDraft ? draftStub(response) : json(response, 404, { error: "Preview page not found" });
+    let source: string;
+    try { source = await readFile(join(base, page.file), "utf8"); }
+    catch { return isDraft ? draftStub(response) : json(response, 404, { error: "Preview page not found" }); }
     const nonce = createHash("sha256").update(randomUUID()).digest("base64");
-    const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: active.manifest.theme, pages: active.manifest.pages.map(({ id, path }) => ({ id, path })) })}</script>`;
+    const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: manifest.theme, pages: manifest.pages.map(({ id, path }) => ({ id, path })) })}</script>`;
     const html = injectPreviewRuntime(source, runtime, baseHref);
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; img-src 'self' data: https://images.pexels.com; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-${nonce}'; base-uri 'self'; form-action 'none'` });
     response.end(html);
@@ -172,7 +203,7 @@ export function createApiServer(options: ApiOptions) {
           }
           send("agentic-revision", revision);
         } catch (error) {
-          await rm(staging.path, { recursive: true, force: true });
+          await projects.discardStaging(parts[2], staging.path);
           send("error", { message: error instanceof Error ? error.message : "Agent generation failed", recoverable: true });
         }
         return response.end();
@@ -180,8 +211,8 @@ export function createApiServer(options: ApiOptions) {
       // Legacy path fallback. Local previews use <chat-id>--<revision>.localhost.
       if (parts[0] === "preview" && parts.length >= 4 && request.method === "GET") {
         const [_, chatId, revisionPart, pageOrAsset, ...rest] = parts;
-        const revision = Number(revisionPart);
-        return servePreview(response, chatId, revision, pageOrAsset, rest, `/preview/${encodeURIComponent(chatId)}/${revision}/`);
+        const revision = revisionPart === "draft" ? "draft" : Number(revisionPart);
+        return servePreview(response, chatId, revision, pageOrAsset, rest, `/preview/${encodeURIComponent(chatId)}/${revisionPart}/`);
       }
       return json(response, 404, { error: "Not found" });
     } catch (error) {
