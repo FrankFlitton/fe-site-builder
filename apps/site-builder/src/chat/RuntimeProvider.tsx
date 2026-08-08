@@ -403,6 +403,21 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   );
   runTurnRef.current = runTurn;
 
+  useEffect(() => {
+    if (!sessionId) return;
+    const input = useSessionsStore.getState().consumeInitialGeneration(sessionId);
+    if (!input) return;
+    void runTurn({
+      role: "user",
+      content: [{ type: "text", text: input }],
+      parentId: null,
+      sourceId: null,
+      runConfig: undefined,
+      createdAt: new Date(),
+      metadata: { custom: {} },
+    });
+  }, [sessionId, runTurn]);
+
   const onReload = useCallback(
     async (parentId: string | null) => {
       if (!sessionId || !parentId) return;

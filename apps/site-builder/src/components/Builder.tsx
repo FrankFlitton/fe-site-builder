@@ -10,6 +10,7 @@ import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
 import { bestIntersectingSection } from "@/editor/selection";
 import { AgenticPreview } from "@/preview/AgenticPreview";
+import { FloatingPanel } from "@/components/FloatingPanel";
 
 export function Builder() {
   const activeSession = useSessionsStore((state) =>
@@ -22,6 +23,7 @@ export function Builder() {
 
 function BuilderContent({ activeSession }: { activeSession: Session }) {
   const updateSite = useSessionsStore((state) => state.updateSite);
+  const createSession = useSessionsStore((state) => state.createSession);
   const setAgenticArtifact = useSessionsStore((state) => state.setAgenticArtifact);
   const mode = useSelectionStore((state) => state.mode);
   const selectedSectionId = useSelectionStore((state) => state.selectedSectionId);
@@ -29,11 +31,13 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
   const select = useSelectionStore((state) => state.select);
   const requestAssistantEdit = useSelectionStore((state) => state.requestAssistantEdit);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const previewFullscreenRef = useRef<HTMLDivElement | null>(null);
   const shadowHostRef = useRef<HTMLDivElement | null>(null);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const [selectedRect, setSelectedRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
+  const [agenticToolbarHost, setAgenticToolbarHost] = useState<HTMLDivElement | null>(null);
 
   const sections = activeSession.site.pages[0]?.sections ?? [];
   const generationMode = activeSession.generationMode ?? "structured";
@@ -151,60 +155,64 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
     setContentAtPath(sectionId, path, image);
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div ref={workspaceRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <RuntimeProvider>
-        <div className="flex h-full min-h-0 w-96 shrink-0 flex-col border-r border-border">
-          <Thread />
-        </div>
-      </RuntimeProvider>
-      <div className="flex min-w-0 flex-1 flex-col">
-        {generationMode !== "agentic" && <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-4 py-2">
-          <PreviewModeControls
-            mode={mode}
-            onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
-            isFullscreen={isPreviewFullscreen}
-            onToggleFullscreen={() => void togglePreviewFullscreen()}
-          />
-        </div>}
-        <div
-          ref={previewFullscreenRef}
-          className={cn("flex min-h-0 flex-1 flex-col", isPreviewFullscreen && "bg-muted/30")}
-        >
-          {generationMode === "agentic" ? <AgenticPreview
-            chatId={activeSession.apiChatId}
-            artifact={activeSession.agentic}
-            editing={mode === "select"}
-            onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)}
-            mode={mode}
-            onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
-            isFullscreen={isPreviewFullscreen}
-            onToggleFullscreen={() => void togglePreviewFullscreen()}
-          /> : <div
-            ref={previewRef}
-            className={cn("relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4", mode === "select" && "cursor-crosshair")}
-            onPointerDown={handlePointerDown}
-            onPointerUp={handlePointerUp}
-            onScroll={refreshSelectedRect}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/80 bg-background/80 px-3 py-2 backdrop-blur sm:px-4">
+            {generationMode === "agentic" ? <div ref={setAgenticToolbarHost} className="flex min-w-0 flex-1 items-center justify-between gap-3" /> : <>
+              <span className="min-w-0 truncate text-sm font-medium text-muted-foreground">{activeSession.title}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <PreviewModeControls
+                mode={mode}
+                onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
+                isFullscreen={isPreviewFullscreen}
+                onToggleFullscreen={() => void togglePreviewFullscreen()}
+                />
+              </div>
+            </>}
+          </div>
+          <div
+            ref={previewFullscreenRef}
+            className={cn("flex min-h-0 flex-1 flex-col", isPreviewFullscreen && "bg-background")}
           >
-            <SiteRenderer
-              site={activeSession.site}
-              hostRef={shadowHostRef}
-              editingSectionId={mode === "select" ? selectedSectionId : null}
-              onTextChange={updateSectionText}
-            />
-            {mode === "select" && selectedSection && selectedRect && (
-              <SectionEditorOverlay
-                section={selectedSection}
-                rect={selectedRect}
-                onThemeChange={(patch) => updateSection(selectedSection.id, (section) => ({ ...section, theme: { ...section.theme, ...patch } }))}
-                onContentPathChange={(path, value) => updateSectionText(selectedSection.id, path, value)}
-                onImageChange={(path, image) => updateSectionImage(selectedSection.id, path, image)}
-                onAskAssistant={requestAssistantEdit}
+            {generationMode === "agentic" ? <AgenticPreview
+              chatId={activeSession.apiChatId}
+              artifact={activeSession.agentic}
+              editing={mode === "select"}
+              onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)}
+              mode={mode}
+              onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
+              isFullscreen={isPreviewFullscreen}
+              onToggleFullscreen={() => void togglePreviewFullscreen()}
+              toolbarHost={agenticToolbarHost}
+            /> : <div
+              ref={previewRef}
+              className={cn("relative min-h-0 flex-1 overflow-auto bg-background", mode === "select" && "cursor-crosshair")}
+              onPointerDown={handlePointerDown}
+              onPointerUp={handlePointerUp}
+              onScroll={refreshSelectedRect}
+            >
+              <SiteRenderer
+                site={activeSession.site}
+                hostRef={shadowHostRef}
+                editingSectionId={mode === "select" ? selectedSectionId : null}
+                onTextChange={updateSectionText}
               />
-            )}
-          </div>}
+              {mode === "select" && selectedSection && selectedRect && (
+                <SectionEditorOverlay
+                  section={selectedSection}
+                  rect={selectedRect}
+                  onThemeChange={(patch) => updateSection(selectedSection.id, (section) => ({ ...section, theme: { ...section.theme, ...patch } }))}
+                  onContentPathChange={(path, value) => updateSectionText(selectedSection.id, path, value)}
+                  onImageChange={(path, image) => updateSectionImage(selectedSection.id, path, image)}
+                  onAskAssistant={requestAssistantEdit}
+                />
+              )}
+            </div>}
+          </div>
         </div>
-      </div>
+        <FloatingPanel boundsRef={workspaceRef} onNewChat={() => createSession()}><Thread /></FloatingPanel>
+      </RuntimeProvider>
     </div>
   );
 }

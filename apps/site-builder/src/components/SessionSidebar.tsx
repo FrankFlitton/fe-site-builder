@@ -25,8 +25,8 @@ export function SessionSidebar() {
   const list = Object.values(sessions).sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
-    <aside className="group/nav relative w-14 shrink-0">
-      <div className="absolute inset-y-0 left-0 z-20 flex w-14 flex-col gap-2 overflow-hidden border-r border-border bg-background p-3 transition-[width] duration-200 ease-out group-hover/nav:w-56 group-hover/nav:shadow-xl group-focus-within/nav:w-56">
+    <aside className="group/nav relative z-40 w-14 shrink-0">
+      <div className="absolute inset-y-0 left-0 z-40 flex w-14 flex-col gap-2 overflow-hidden border-r border-border bg-background p-3 transition-[width] duration-200 ease-out group-hover/nav:w-56 group-hover/nav:shadow-xl group-focus-within/nav:w-56">
         <Button
           size="sm"
           className="shrink-0 justify-center gap-2 group-hover/nav:justify-start group-focus-within/nav:justify-start"

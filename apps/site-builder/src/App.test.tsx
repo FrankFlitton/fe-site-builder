@@ -57,31 +57,34 @@ function agenticSseResponse(events: Array<{ type: string; data: unknown }>) {
 }
 
 describe("App", () => {
-  it("auto-creates a session on first load and shows it in the sidebar", () => {
+  it("opens the dedicated discovery flow before a first site exists", () => {
     render(<App />);
 
-    expect(screen.getByRole("button", { name: "New site" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Untitled site" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What is your business called?" })).toBeInTheDocument();
+    expect(screen.getByText("Business discovery")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message input" })).not.toBeInTheDocument();
   });
 
-  it("creates an additional session when clicking New site", async () => {
+  it("lets someone finish setup later and then create an additional site", async () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(screen.getByRole("button", { name: "Finish later" }));
+    await screen.findByRole("button", { name: "New site" });
     await user.click(screen.getByRole("button", { name: "New site" }));
 
     expect(screen.getAllByRole("button", { name: "Untitled site" })).toHaveLength(2);
   });
 
-  it("keeps the composer available while optional onboarding is shown", () => {
+  it("keeps onboarding focused and offers accessible discovery controls", () => {
     render(<App />);
 
-    expect(screen.getByText("Let’s make this feel like your business.")).toBeInTheDocument();
     expect(screen.getByText("What is your business called?")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Finish setup" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save and continue" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Message input" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finish later" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Voice" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Business name" })).toBeInTheDocument();
   });
 
   it("shows nine starters after setup and only seeds an editable unsent brief", async () => {

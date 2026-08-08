@@ -71,6 +71,29 @@ describe("useBrandStore", () => {
     expect(useBrandStore.getState().onboarding.status).toBe("complete");
   });
 
+  it("moves from discovery to approval before setup is complete", () => {
+    for (let index = 0; index < 9; index += 1) useBrandStore.getState().skipOnboardingStep(9);
+
+    expect(useBrandStore.getState().onboarding).toMatchObject({
+      status: "in_progress",
+      stage: "approval",
+      currentStep: 9,
+    });
+    useBrandStore.getState().finishOnboarding();
+    expect(useBrandStore.getState().onboarding.status).toBe("complete");
+  });
+
+  it("preserves a profile on re-entry and clears inferred ownership when edited", () => {
+    useBrandStore.getState().saveOnboardingField("voice", "warm and direct", undefined, undefined, true);
+    useBrandStore.getState().finishOnboarding();
+    useBrandStore.getState().restartOnboarding();
+    useBrandStore.getState().setField("voice", "quietly confident");
+
+    expect(useBrandStore.getState().profile.voice).toBe("quietly confident");
+    expect(useBrandStore.getState().onboarding).toMatchObject({ status: "in_progress", stage: "discovery" });
+    expect(useBrandStore.getState().onboarding.inferredFields ?? []).not.toContain("voice");
+  });
+
   it("migrates the v1 profile while retaining the storage key", async () => {
     useBrandStore.setState({ profile: {}, onboarding: { status: "complete", currentStep: 9 } });
     localStorage.setItem("fe-site-builder.brand", JSON.stringify({

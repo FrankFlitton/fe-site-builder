@@ -5,13 +5,23 @@ import type { OnboardingField } from "@/llm/client";
 
 export interface OnboardingState {
   status: OnboardingStatus;
+  /** Discovery collects answers; approval is the explicit no-generation-yet review step. */
+  stage?: "discovery" | "approval";
   currentStep: number;
+  /** Lets someone return to the workspace without claiming setup is complete. */
+  deferred?: boolean;
   lastSavedField?: keyof BrandProfile;
   cleanupNotice?: string;
   suggestions?: Partial<Pick<BrandProfile, OnboardingField>>;
+  /** Fields accepted from an assistant suggestion rather than entered directly. */
+  inferredFields?: OnboardingField[];
 }
 
-const INITIAL_ONBOARDING: OnboardingState = { status: "not_started", currentStep: 0 };
+const INITIAL_ONBOARDING: OnboardingState = {
+  status: "not_started",
+  stage: "discovery",
+  currentStep: 0,
+};
 
 interface BrandState {
   profile: BrandProfile;
@@ -26,9 +36,13 @@ interface BrandState {
     value: BrandProfile[K],
     cleanupNotice?: string,
     suggestions?: Partial<Pick<BrandProfile, OnboardingField>>,
+    inferred?: boolean,
   ) => void;
   advanceOnboarding: (stepCount: number) => void;
   skipOnboardingStep: (stepCount: number) => void;
+  backOnboardingStep: () => void;
+  editOnboardingField: (step: number) => void;
+  deferOnboarding: () => void;
   finishOnboarding: () => void;
   restartOnboarding: () => void;
 }
@@ -59,20 +73,34 @@ export const useBrandStore = create<BrandState>()(
       },
 
       setField: (key, value) => {
-        set((state) => ({ profile: { ...state.profile, [key]: value } }));
-      },
-
-      saveOnboardingField: (key, value, cleanupNotice, suggestions) => {
         set((state) => ({
           profile: { ...state.profile, [key]: value },
           onboarding: {
             ...state.onboarding,
-            status: "in_progress",
-            lastSavedField: key,
-            cleanupNotice,
-            suggestions: { ...state.onboarding.suggestions, ...suggestions },
+            inferredFields: state.onboarding.inferredFields?.filter((field) => field !== key),
           },
         }));
+      },
+
+      saveOnboardingField: (key, value, cleanupNotice, suggestions, inferred = false) => {
+        set((state) => {
+          const inferredFields = new Set(state.onboarding.inferredFields);
+          if (inferred) inferredFields.add(key as OnboardingField);
+          else inferredFields.delete(key as OnboardingField);
+          return {
+            profile: { ...state.profile, [key]: value },
+            onboarding: {
+              ...state.onboarding,
+              status: "in_progress",
+              stage: "discovery",
+              deferred: false,
+              inferredFields: [...inferredFields],
+              lastSavedField: key,
+              cleanupNotice,
+              suggestions: { ...state.onboarding.suggestions, ...suggestions },
+            },
+          };
+        });
       },
 
       advanceOnboarding: (stepCount) => {
@@ -82,7 +110,9 @@ export const useBrandStore = create<BrandState>()(
             onboarding: {
               ...state.onboarding,
               currentStep,
-              status: currentStep >= stepCount ? "complete" : "in_progress",
+              status: "in_progress",
+              stage: currentStep >= stepCount ? "approval" : "discovery",
+              deferred: false,
             },
           };
         });
@@ -95,7 +125,9 @@ export const useBrandStore = create<BrandState>()(
             onboarding: {
               ...state.onboarding,
               currentStep,
-              status: currentStep >= stepCount ? "complete" : "in_progress",
+              status: "in_progress",
+              stage: currentStep >= stepCount ? "approval" : "discovery",
+              deferred: false,
               lastSavedField: undefined,
               cleanupNotice: undefined,
             },
@@ -103,9 +135,41 @@ export const useBrandStore = create<BrandState>()(
         });
       },
 
+      backOnboardingStep: () => set((state) => ({
+        onboarding: {
+          ...state.onboarding,
+          status: "in_progress",
+          stage: "discovery",
+          deferred: false,
+          currentStep: Math.max(0, state.onboarding.currentStep - 1),
+          cleanupNotice: undefined,
+        },
+      })),
+
+      editOnboardingField: (step) => set((state) => ({
+        onboarding: {
+          ...state.onboarding,
+          status: "in_progress",
+          stage: "discovery",
+          deferred: false,
+          currentStep: Math.max(0, step),
+          cleanupNotice: undefined,
+        },
+      })),
+
+      deferOnboarding: () => set((state) => ({
+        onboarding: { ...state.onboarding, deferred: true, cleanupNotice: undefined },
+      })),
+
       finishOnboarding: () => {
         set((state) => ({
-          onboarding: { ...state.onboarding, status: "complete", cleanupNotice: undefined },
+          onboarding: {
+            ...state.onboarding,
+            status: "complete",
+            stage: "approval",
+            deferred: false,
+            cleanupNotice: undefined,
+          },
         }));
       },
 
@@ -114,7 +178,7 @@ export const useBrandStore = create<BrandState>()(
     {
       name: "fe-site-builder.brand",
       storage: createJSONStorage(() => localStorage),
-      version: 2,
+      version: 3,
       migrate: (persisted, version) => {
         const state = persisted as Partial<BrandState>;
         if (version < 2) {
@@ -124,10 +188,21 @@ export const useBrandStore = create<BrandState>()(
             onboarding: INITIAL_ONBOARDING,
           };
         }
+        if (version < 3) {
+          const onboarding = state.onboarding ?? INITIAL_ONBOARDING;
+          return {
+            ...state,
+            profile: state.profile ?? {},
+            onboarding: {
+              ...onboarding,
+              stage: onboarding.status === "complete" ? "approval" : "discovery",
+            },
+          };
+        }
         return {
           ...state,
           profile: state.profile ?? {},
-          onboarding: state.onboarding ?? INITIAL_ONBOARDING,
+          onboarding: { ...INITIAL_ONBOARDING, ...state.onboarding },
         };
       },
     },

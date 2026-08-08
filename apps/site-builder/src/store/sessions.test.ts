@@ -112,6 +112,16 @@ describe("useSessionsStore", () => {
     expect(parsed.state.sessions[id].title).toBe("Persisted");
   });
 
+  it("consumes an approved first-generation prompt exactly once", () => {
+    const id = useSessionsStore.getState().createSession("First site");
+
+    useSessionsStore.getState().scheduleInitialGeneration(id, "Create the first site");
+    useSessionsStore.getState().scheduleInitialGeneration(id, "A duplicate should be ignored");
+
+    expect(useSessionsStore.getState().consumeInitialGeneration(id)).toBe("Create the first site");
+    expect(useSessionsStore.getState().consumeInitialGeneration(id)).toBeUndefined();
+  });
+
   it("rehydrates state from localStorage", async () => {
     const id = useSessionsStore.getState().createSession("Reloaded");
     const persisted = localStorage.getItem(STORAGE_KEY)!;

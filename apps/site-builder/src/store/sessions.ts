@@ -45,6 +45,8 @@ export interface Session {
   agentic?: AgenticArtifact;
   /** Server UUID, once this optimistic local chat has been hydrated. */
   apiChatId?: string;
+  /** An approved onboarding brief waiting for the regular generation runtime. */
+  pendingInitialPrompt?: string;
 }
 
 interface SessionsState {
@@ -98,6 +100,8 @@ interface SessionsState {
   setGenerationMode: (sessionId: string, mode: GenerationMode) => void;
   setApiChatId: (sessionId: string, apiChatId: string) => void;
   setAgenticArtifact: (sessionId: string, artifact: AgenticArtifact, apiChatId?: string) => void;
+  scheduleInitialGeneration: (sessionId: string, prompt: string) => void;
+  consumeInitialGeneration: (sessionId: string) => string | undefined;
 }
 
 /** Merges a patch into a session and bumps its `updatedAt` — the shape every mutator below applies. */
@@ -297,6 +301,28 @@ export const useSessionsStore = create<SessionsState>()(
           if (!session) return state;
           return { sessions: { ...state.sessions, [sessionId]: touch(session, { agentic, apiChatId: apiChatId ?? session.apiChatId }) } };
         });
+      },
+
+      scheduleInitialGeneration: (sessionId, prompt) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session || session.pendingInitialPrompt || session.messages.length > 0) return state;
+          return { sessions: { ...state.sessions, [sessionId]: touch(session, { pendingInitialPrompt: prompt }) } };
+        });
+      },
+
+      // Clear synchronously before the async runtime starts. This is the
+      // exactly-once boundary if React remounts while a first draft is running.
+      consumeInitialGeneration: (sessionId) => {
+        const prompt = get().sessions[sessionId]?.pendingInitialPrompt;
+        if (!prompt) return undefined;
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          const { pendingInitialPrompt: _pendingInitialPrompt, ...sessionWithoutPending } = session;
+          return { sessions: { ...state.sessions, [sessionId]: touch(sessionWithoutPending, {}) } };
+        });
+        return prompt;
       },
     }),
     {

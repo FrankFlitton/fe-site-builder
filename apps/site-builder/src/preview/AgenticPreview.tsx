@@ -1,5 +1,6 @@
 import { Bold, ImagePlus, Italic, MessageCircleMore, RotateCcw, Type, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { acceptPreviewMessage } from "@fe-site-builder/preview-runtime";
 import type { AgenticArtifact, EditorCommand } from "@fe-site-builder/schema";
 import type { SelectionMode } from "@/store/selectionStore";
@@ -27,9 +28,11 @@ type Props = {
   onToggleMode?: () => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  /** Desktop workspace toolbar host; tests/fullscreen retain an inline toolbar. */
+  toolbarHost?: HTMLElement | null;
 };
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
-export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mode, onToggleMode, isFullscreen, onToggleFullscreen }: Props) {
+export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mode, onToggleMode, isFullscreen, onToggleFullscreen, toolbarHost }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const scrollY = useRef(0);
@@ -124,6 +127,10 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
     ? { id: selection[0], label: "Selected element", tagName: "element", textEditable: false }
     : undefined);
   const selectionIsTextEditable = selection.length === 1 && primaryItem?.textEditable;
+  const renderToolbar = (children: React.ReactNode) => {
+    const toolbar = <div className="flex w-full min-w-0 items-center justify-between gap-3 px-1 text-xs text-muted-foreground">{children}</div>;
+    return toolbarHost && !isFullscreen ? createPortal(toolbar, toolbarHost) : <div className="mb-2">{toolbar}</div>;
+  };
 
   const postToPreview = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage(message, "*");
   const clearEditorSelection = () => {
@@ -258,8 +265,8 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
     // No committed manifest to resolve a page title or list from yet — the
     // server falls back to the draft manifest's entryPageId on an empty path.
     const draftSrc = `${previewUrl(chatId, "draft")}?reload=${draftReloadKey}`;
-    return <div className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
-      <div className="mb-2 flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
+    return <div className="relative flex min-h-0 flex-1 flex-col bg-background">
+      {renderToolbar(<>
         <span className="flex min-w-0 items-center gap-2">
           <span className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
           <span className="min-w-0 truncate">
@@ -269,15 +276,13 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
         {onToggleFullscreen && <span className="flex shrink-0 items-center gap-1">
           <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
         </span>}
-      </div>
-      <iframe src={draftSrc} title="Agentic preview: generating" sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white shadow-sm" />
+      </>)}
+      <iframe src={draftSrc} title="Agentic preview: generating" sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white" />
     </div>;
   }
 
-  if (!src || !page) return <div className="flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
-    {onToggleFullscreen && <div className="mb-2 flex items-center justify-end gap-1 px-1">
-      <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
-    </div>}
+  if (!src || !page) return <div className="flex min-h-0 flex-1 flex-col bg-background">
+    {renderToolbar(<><span className="text-sm font-medium text-foreground">{artifact?.revisions.at(-1)?.manifest.name ?? "New site"}</span>{onToggleFullscreen && <span className="flex shrink-0 items-center gap-1"><PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} /></span>}</>)}
     <div className="grid flex-1 place-items-center p-8 text-center">
       <div className="flex w-full flex-col items-center gap-4">
         <img src={emptyPreviewIllustration} alt="" className="w-full" />
@@ -286,8 +291,8 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
     </div>
   </div>;
   const sortedRevisions = [...(artifact?.revisions ?? [])].sort((a, b) => b.revision - a.revision);
-  return <div ref={container} className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
-    <div className="mb-2 flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
+  return <div ref={container} className="relative flex min-h-0 flex-1 flex-col bg-background">
+    {renderToolbar(<>
       <span className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 truncate">
           <span className="font-medium text-foreground">Editing {page.title}</span> · select blocks, then drag them to reflow the page
@@ -316,7 +321,7 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
           <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
         </>}
       </span>
-    </div>
+    </>)}
     {!isLatest && <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-2 py-1.5 text-xs text-muted-foreground">
       <span>Viewing v{revision} (read-only). Switch to the latest version to make edits.</span>
       <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => { setViewedRevision(artifact?.activeRevision); clearEditorSelection(); }}>
@@ -352,6 +357,6 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
       <Button type="button" variant="ghost" size="icon" className="size-7" disabled={isSaving} aria-label="Clear selection" onClick={clearEditorSelection}><X className="size-3" /></Button>
     </div>}
     {editorError && <div role="alert" className="absolute bottom-5 left-5 z-20 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground shadow-lg">{editorError}</div>}
-    <iframe ref={frame} src={src} title={`Agentic preview: ${page.title}`} sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white shadow-sm" />
+    <iframe ref={frame} src={src} title={`Agentic preview: ${page.title}`} sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white" />
   </div>;
 }

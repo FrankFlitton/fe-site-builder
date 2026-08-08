@@ -1,5 +1,5 @@
 import type { ChangeEvent } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import {
   BRAND_VOICE_SUGGESTIONS,
   deriveBrandColors,
@@ -30,6 +30,7 @@ export function BrandSettings() {
   const setField = useBrandStore((state) => state.setField);
   const onboarding = useBrandStore((state) => state.onboarding);
   const restartOnboarding = useBrandStore((state) => state.restartOnboarding);
+  const navigate = useNavigate();
 
   const primaryColor = profile.palette?.primary ?? "#2563eb";
   const preview = deriveBrandColors({ primary: primaryColor, accent: profile.palette?.accent });
@@ -60,7 +61,7 @@ export function BrandSettings() {
 
       <div className="flex items-center justify-between rounded-md border border-border p-3 text-sm">
         <span>Guided setup: <strong className="font-medium">{onboarding.status.replace("_", " ")}</strong></span>
-        <Button size="sm" variant="outline" type="button" onClick={restartOnboarding}>Restart setup</Button>
+        <Button size="sm" variant="outline" type="button" onClick={() => { restartOnboarding(); navigate("/onboarding"); }}>Run discovery</Button>
       </div>
 
       <div className="grid grid-cols-2 gap-4">

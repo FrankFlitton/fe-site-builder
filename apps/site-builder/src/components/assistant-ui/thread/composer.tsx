@@ -264,7 +264,7 @@ export const Composer: FC = () => {
           <ComposerPrimitive.Input
             placeholder="Send a message..."
             className={cn(
-              "aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base outline-none",
+              "aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-sm leading-6 outline-none",
               brief && "sr-only",
             )}
             rows={1}
