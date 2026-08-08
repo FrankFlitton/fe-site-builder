@@ -1,4 +1,4 @@
-import type { AgenticArtifact, AgenticRevision, EditorCommand, GenerationMode } from "@fe-site-builder/schema";
+import type { AgenticArtifact, AgenticRevision, BrandProfile, EditorCommand, GenerationMode } from "@fe-site-builder/schema";
 
 const apiOrigin = import.meta.env.VITE_API_ORIGIN ?? "http://localhost:8787";
 
@@ -10,6 +10,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const apiClient = {
   createChat: (title: string, mode: GenerationMode) => request<{ id: string }>("/api/chats", { method: "POST", body: JSON.stringify({ title, mode }) }),
+  saveBusinessContext: (profile: BrandProfile) => request<void>("/api/business-context", { method: "PUT", body: JSON.stringify(profile) }),
   getChat: (id: string) => request<{ agentic?: AgenticArtifact }>(`/api/chats/${encodeURIComponent(id)}`),
   command: (id: string, expectedRevision: number, pageId: string, command: EditorCommand) => request<AgenticRevision>(`/api/chats/${encodeURIComponent(id)}/agentic/commands`, { method: "POST", body: JSON.stringify({ expectedRevision, pageId, command }) }),
   async generate(id: string, prompt: string, expectedRevision: number | undefined, signal: AbortSignal, onEvent: (event: { type: string; data: unknown }) => void): Promise<void> {

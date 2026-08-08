@@ -12,4 +12,11 @@ describe("SiteBuilderStorage", () => {
     expect(() => storage.promoteRevision({ chatId: "chat", revision: 2, manifest, hash: "hash2", source: "editor", createdAt: "2026-01-01T00:00:00.000Z" }, 0)).toThrow(RevisionConflictError);
     storage.close();
   });
+
+  it("persists canonical business context separately from an individual chat", () => {
+    const storage = new SiteBuilderStorage();
+    storage.saveBusinessContext({ name: "Ember", industry: "Coffee", audience: "Remote workers" });
+    expect(storage.getBusinessContext()).toMatchObject({ name: "Ember", industry: "Coffee", audience: "Remote workers" });
+    storage.close();
+  });
 });

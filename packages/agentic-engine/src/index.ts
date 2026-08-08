@@ -3,14 +3,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import { load } from "cheerio";
 import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
-import { isAgenticManifest, type AgenticManifest, type AgenticRevision, type EditorCommand } from "@fe-site-builder/schema";
+import { isAgenticManifest, toBrandCapsule, type AgenticManifest, type AgenticRevision, type BrandProfile, type EditorCommand } from "@fe-site-builder/schema";
 import type { SiteBuilderStorage } from "@fe-site-builder/storage";
 
 const ALLOWED_FILES = /^(manifest\.json|pages\/[A-Za-z0-9][A-Za-z0-9._-]*\.html|styles\/[A-Za-z0-9][A-Za-z0-9._-]*\.css|assets\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:avif|gif|jpe?g|png|svg|webp|woff2))$/i;
 
 export class ProjectValidationError extends Error {}
 
-export type AgentRunRequest = { prompt: string; projectDir: string; chatId: string; revision: number; signal?: AbortSignal };
+export type AgentRunRequest = { prompt: string; projectDir: string; chatId: string; revision: number; businessContext?: BrandProfile; signal?: AbortSignal };
 export interface AgentRunner { run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }>; }
 
 /** Explicit capability boundary for a future Claude Agent SDK adapter. */
@@ -28,7 +28,7 @@ manifest.json is mandatory and must be JSON matching this exact shape (with your
 {"version":1,"name":"Ember","entryPageId":"home","pages":[{"id":"home","path":"/","title":"Home","file":"pages/home.html"}]}
 Every page entry must have string id, path, title, and a file exactly matching pages/<filename>.html. entryPageId must equal one page id. Do not add manifest fields other than version, name, entryPageId, pages, and optional theme. Create every listed HTML file.
 
-Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers. Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
+Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers. Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Link internal pages by their manifest path (for example, /contact). The API appends a canonical business context retrieved from its database to every request: use it as authoritative for business facts, voice, calls to action, and visual direction. Do not invent facts that conflict with it. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
 
 /** Server-only Agent SDK adapter, constrained to the staged project. */
 export class ClaudeAgentRunner implements AgentRunner {
@@ -60,7 +60,9 @@ export class ClaudeAgentRunner implements AgentRunner {
         env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: "fe-site-builder" },
         ...(resume ? { resume } : {}),
       };
-      for await (const event of query({ prompt: request.prompt, options })) {
+      const businessContext = JSON.stringify(toBrandCapsule(request.businessContext ?? {}));
+      const prompt = `${request.prompt}\n\nCanonical business context (retrieved by the API from SQLite):\n${businessContext}`;
+      for await (const event of query({ prompt, options })) {
         if (event.type === "assistant") {
           this.sessionIds.set(request.chatId, event.session_id);
           const text = event.message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();

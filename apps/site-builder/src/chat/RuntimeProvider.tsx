@@ -85,6 +85,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         apiChatId = remote.id;
         setApiChatId(sessionId, apiChatId);
       }
+      // SQLite is canonical for the agentic path. The API reloads this record
+      // below, immediately before invoking Claude, rather than trusting a
+      // browser-supplied generation prompt as the source of business facts.
+      await apiClient.saveBusinessContext(useBrandStore.getState().profile);
       await apiClient.generate(apiChatId, input, session.agentic?.activeRevision, controller.signal, (event) => {
         if ((event.type === "status" || event.type === "message") && typeof (event.data as { text?: unknown }).text === "string") {
           const text = (event.data as { text: string }).text;

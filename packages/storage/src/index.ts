@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgenticArtifact, AgenticRevision, GenerationMode } from "@fe-site-builder/schema";
+import type { AgenticArtifact, AgenticRevision, BrandProfile, GenerationMode } from "@fe-site-builder/schema";
 
 export type StoredChat = {
   id: string;
@@ -43,7 +43,12 @@ export class SiteBuilderStorage {
         PRIMARY KEY(chat_id, revision),
         FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS business_context (
+        id INTEGER PRIMARY KEY CHECK (id = 1), profile TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
       INSERT OR IGNORE INTO schema_migrations(version) VALUES (1);
+      INSERT OR IGNORE INTO schema_migrations(version) VALUES (2);
     `);
   }
 
@@ -80,6 +85,16 @@ export class SiteBuilderStorage {
   saveStructuredSite(id: string, site: unknown): void {
     this.db.prepare("UPDATE chats SET structured_site = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(site), new Date().toISOString(), id);
+  }
+
+  getBusinessContext(): BrandProfile {
+    const row = this.db.prepare("SELECT profile FROM business_context WHERE id = 1").get() as { profile: string } | undefined;
+    return row ? JSON.parse(row.profile) as BrandProfile : {};
+  }
+
+  saveBusinessContext(profile: BrandProfile): void {
+    this.db.prepare("INSERT INTO business_context (id, profile, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET profile = excluded.profile, updated_at = excluded.updated_at")
+      .run(JSON.stringify(profile), new Date().toISOString());
   }
 
   listRevisions(chatId: string): AgenticRevision[] {

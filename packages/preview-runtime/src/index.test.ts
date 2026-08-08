@@ -3,7 +3,10 @@ import { acceptPreviewMessage, previewRuntimeSource } from "./index";
 
 describe("preview runtime", () => {
   it("serializes safe runtime options", () => {
-    expect(previewRuntimeSource({ pageId: "home", parentOrigin: "https://builder.test" })).toContain("sitebuilder:ready");
+    const source = previewRuntimeSource({ pageId: "home", parentOrigin: "https://builder.test", pages: [{ id: "contact", path: "/contact" }] });
+    expect(source).toContain("sitebuilder:ready");
+    expect(source).toContain("sitebuilderSelected");
+    expect(source).toContain("/contact");
   });
 
   it("rejects events from another source or origin", () => {

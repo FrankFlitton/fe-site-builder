@@ -36,6 +36,27 @@ export interface BrandProfile {
   constraints?: string[];
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** Runtime validation for the browser-to-server canonical business profile. */
+export function isBrandProfile(value: unknown): value is BrandProfile {
+  if (typeof value !== "object" || value === null) return false;
+  const profile = value as Record<string, unknown>;
+  const textFields = ["name", "industry", "offerings", "audience", "positioning", "differentiator", "voice", "desiredAction", "colorPreference", "logo"];
+  if (textFields.some((field) => profile[field] !== undefined && typeof profile[field] !== "string")) return false;
+  if (["industryVerticals", "styleSignals", "constraints"].some((field) => profile[field] !== undefined && !isStringArray(profile[field]))) return false;
+  if (profile.palette !== undefined) {
+    if (typeof profile.palette !== "object" || profile.palette === null) return false;
+    const palette = profile.palette as Record<string, unknown>;
+    if (typeof palette.primary !== "string" || (palette.secondary !== undefined && typeof palette.secondary !== "string")
+      || (palette.accent !== undefined && typeof palette.accent !== "string")
+      || (palette.neutralHint !== undefined && !["warm", "cool", "neutral"].includes(String(palette.neutralHint)))) return false;
+  }
+  return true;
+}
+
 /** The compact projection of a BrandProfile sent to the model every turn. */
 export interface BrandCapsule {
   brand?: string;

@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { extname, join, resolve } from "node:path";
 import { AgenticProjectService, type AgentRunner } from "@fe-site-builder/agentic-engine";
 import { previewRuntimeSource } from "@fe-site-builder/preview-runtime";
-import { isAgenticManifest, type EditorCommand, type GenerationMode } from "@fe-site-builder/schema";
+import { isAgenticManifest, isBrandProfile, type EditorCommand, type GenerationMode } from "@fe-site-builder/schema";
 import { RevisionConflictError, SiteBuilderStorage } from "@fe-site-builder/storage";
 
 type ApiOptions = {
@@ -70,7 +70,7 @@ export function createApiServer(options: ApiOptions) {
     if (!page) return json(response, 404, { error: "Preview page not found" });
     const source = await readFile(join(base, page.file), "utf8");
     const nonce = createHash("sha256").update(randomUUID()).digest("base64");
-    const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: active.manifest.theme })}</script>`;
+    const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: active.manifest.theme, pages: active.manifest.pages.map(({ id, path }) => ({ id, path })) })}</script>`;
     const html = injectPreviewRuntime(source, runtime, baseHref);
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-${nonce}'; base-uri 'self'; form-action 'none'` });
     response.end(html);
@@ -92,6 +92,13 @@ export function createApiServer(options: ApiOptions) {
       }
       if (request.method === "GET" && url.pathname === "/health") return json(response, 200, { ok: true });
       if (request.method === "GET" && url.pathname === "/api/chats") return json(response, 200, storage.listChats());
+      if (request.method === "GET" && url.pathname === "/api/business-context") return json(response, 200, storage.getBusinessContext());
+      if (request.method === "PUT" && url.pathname === "/api/business-context") {
+        const input = await body(request);
+        if (!isBrandProfile(input)) return json(response, 400, { error: "Valid business context is required" });
+        storage.saveBusinessContext(input);
+        return json(response, 204, undefined);
+      }
       if (request.method === "POST" && url.pathname === "/api/chats") {
         const input = record(await body(request));
         if (!input || typeof input.title !== "string") return json(response, 400, { error: "title is required" });
@@ -129,7 +136,8 @@ export function createApiServer(options: ApiOptions) {
         response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         const send = (event: string, data: unknown) => response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         try {
-          for await (const event of options.agentRunner.run({ prompt: input.prompt, projectDir: staging.path, chatId: parts[2], revision: staging.baseRevision + 1, signal: controller.signal })) send(event.type, event);
+          const businessContext = storage.getBusinessContext();
+          for await (const event of options.agentRunner.run({ prompt: input.prompt, projectDir: staging.path, chatId: parts[2], revision: staging.baseRevision + 1, businessContext, signal: controller.signal })) send(event.type, event);
           const revision = await projects.promoteStaging(parts[2], staging.path, staging.baseRevision, "agent");
           send("agentic-revision", revision);
         } catch (error) {

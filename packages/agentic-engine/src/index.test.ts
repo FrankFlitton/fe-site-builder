@@ -93,4 +93,15 @@ describe("ClaudeAgentRunner session continuity", () => {
 
     expect(queryMock.mock.calls[1][0].options.resume).toBeUndefined();
   });
+
+  it("appends canonical business context retrieved by the API", async () => {
+    queryMock.mockReset();
+    queryMock.mockImplementationOnce(() => sessionEvents("session-business"));
+    const runner = new ClaudeAgentRunner("test-key");
+
+    for await (const event of runner.run({ prompt: "build a site", projectDir: "/tmp/business", chatId: "chat-business", revision: 1, businessContext: { name: "Ember", industry: "Coffee" } })) void event;
+
+    expect(queryMock.mock.calls[0][0].prompt).toContain("Canonical business context");
+    expect(queryMock.mock.calls[0][0].prompt).toContain('"brand":"Ember"');
+  });
 });
