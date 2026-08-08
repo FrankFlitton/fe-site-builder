@@ -95,6 +95,8 @@ describe("App", () => {
     render(<App />);
 
     expect(screen.getByText("What are you promoting?")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Start a .* campaign brief/ })).toHaveLength(4);
+    await user.click(screen.getByRole("button", { name: "More" }));
     expect(screen.getAllByRole("button", { name: /Start a .* campaign brief/ })).toHaveLength(9);
     await user.click(screen.getByRole("button", { name: "Start a Launch campaign brief" }));
 
@@ -131,6 +133,7 @@ describe("App", () => {
     render(<App />);
     await user.click(screen.getByRole("button", { name: "Model" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "GPT-OSS 120B (Ollama Cloud)" }));
+    await user.click(screen.getByRole("button", { name: "More" }));
     await user.click(screen.getByRole("button", { name: "Start a Launch campaign brief" }));
     await user.click(screen.getByRole("button", { name: "Send message" }));
 

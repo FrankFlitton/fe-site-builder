@@ -4,15 +4,16 @@ import {
   BookOpenIcon,
   CalendarDaysIcon,
   CalendarIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   MegaphoneIcon,
   RocketIcon,
   TicketIcon,
   UsersIcon,
 } from "lucide-react";
 import { unstable_useComposerInput } from "@assistant-ui/react";
-import { useEffect, useMemo, useRef, type ComponentType, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type FC } from "react";
 import { Button } from "@/components/ui/button";
-import { useBrandStore } from "@/store/brandStore";
 import { useMarketingBriefStore, type CampaignBrief, type CampaignType } from "@/store/marketingBriefStore";
 import { campaignInstruction, emptyBrief } from "@/chat/marketingBrief";
 
@@ -28,31 +29,46 @@ export const STARTERS: { type: CampaignType; icon: ComponentType<{ className?: s
   { type: "Lead magnet", icon: TicketIcon },
 ];
 
+const TOP_PICKS = 4;
+
+const StarterChip: FC<{ type: CampaignType; icon: ComponentType<{ className?: string }>; onClick: () => void }> = ({ type, icon: Icon, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+    aria-label={`Start a ${type} campaign brief`}
+  >
+    <Icon className="size-3.5 text-primary" />
+    <span>{type}</span>
+  </button>
+);
+
 export const MarketingStarters: FC = () => {
   const setBrief = useMarketingBriefStore((state) => state.setBrief);
-  const onboarding = useBrandStore((state) => state.onboarding);
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? STARTERS : STARTERS.slice(0, TOP_PICKS);
+
   return (
-    <div className="aui-thread-welcome-root mb-6 flex flex-col items-center gap-4 px-4 text-center">
+    <div className="aui-thread-welcome-root flex flex-col gap-2 px-2">
       <div>
-        <h1 className="aui-thread-welcome-message-inner text-2xl font-semibold">What are you promoting?</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Start with a campaign brief, or describe any landing page below.</p>
+        <p className="aui-thread-welcome-message-inner text-xs font-medium text-muted-foreground">What are you promoting?</p>
+        <p className="text-xs text-muted-foreground/80">Start with a campaign brief, or describe any landing page below.</p>
       </div>
-      {onboarding.lastSavedField && (
-        <p role="status" className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">Setup saved. You can edit these details anytime in Brand identity.</p>
-      )}
-      <div className="grid w-full grid-cols-3 gap-2">
-        {STARTERS.map(({ type, icon: Icon }) => (
-          <button
-            key={type}
-            type="button"
-            onClick={() => setBrief(emptyBrief(type))}
-            className="flex min-h-22 flex-col items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-2 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-            aria-label={`Start a ${type} campaign brief`}
-          >
-            <Icon className="size-4 text-primary" />
-            <span>{type}</span>
-          </button>
+      <div className="flex flex-wrap gap-1.5">
+        {visible.map(({ type, icon }) => (
+          <StarterChip key={type} type={type} icon={icon} onClick={() => setBrief(emptyBrief(type))} />
         ))}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-auto gap-1 rounded-full px-3 py-1.5 text-xs"
+          onClick={() => setExpanded((current) => !current)}
+          aria-expanded={expanded}
+        >
+          {expanded ? "Fewer" : "More"}
+          {expanded ? <ChevronUpIcon className="size-3.5" /> : <ChevronDownIcon className="size-3.5" />}
+        </Button>
       </div>
     </div>
   );

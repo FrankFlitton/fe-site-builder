@@ -12,12 +12,12 @@ import { createPortal } from "react-dom";
 import { acceptPreviewMessage } from "@fe-site-builder/preview-runtime";
 import type { AgenticArtifact, EditorCommand } from "@fe-site-builder/schema";
 import type { SelectionMode } from "@/store/selectionStore";
+import { DotWaveIllustration } from "@/components/DotWaveIllustration";
 import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/api/client";
 import { resizeImageToDataUrl } from "@/lib/image";
 import { useEscapeDismiss } from "@/lib/useEscapeDismiss";
-import emptyPreviewIllustration from "@/assets/empty-preview.png";
 import { useAgenticDraftStore } from "@/store/agenticDraftStore";
 import { useAgenticReferenceStore } from "@/store/agenticReferenceStore";
 import { useEscapeStackStore } from "@/store/escapeStackStore";
@@ -155,7 +155,7 @@ export function AgenticPreview({
     selection.length === 1 && primaryItem?.textEditable;
   const renderToolbar = (children: React.ReactNode) => {
     const toolbar = (
-      <div className="flex w-2/3 min-w-0 items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
+      <div className="flex w-full min-w-0 items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
         {children}
       </div>
     );
@@ -390,14 +390,12 @@ export function AgenticPreview({
             )}
           </>,
         )}
-        <div className="grid flex-1 place-items-center p-8 text-center">
-          <div className="flex w-full flex-col items-center gap-4">
-            <img src={emptyPreviewIllustration} alt="" className="w-full" />
-            <p className="text-sm text-muted-foreground">
-              Agentic generation will appear here after the API promotes its
-              first revision.
-            </p>
-          </div>
+        <div className="relative grid flex-1 place-items-center overflow-hidden p-8 text-center">
+          <DotWaveIllustration className="absolute inset-0" />
+          <p className="relative rounded-full bg-background/80 px-3 py-1.5 text-sm text-muted-foreground backdrop-blur-sm">
+            Agentic generation will appear here after the API promotes its
+            first revision.
+          </p>
         </div>
       </div>
     );
