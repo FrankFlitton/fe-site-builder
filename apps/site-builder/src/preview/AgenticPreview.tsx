@@ -2,10 +2,25 @@ import { Bold, ImagePlus, Italic, MessageCircleMore, RotateCcw, Type, X } from "
 import { useEffect, useMemo, useRef, useState } from "react";
 import { acceptPreviewMessage } from "@fe-site-builder/preview-runtime";
 import type { AgenticArtifact, EditorCommand, PreviewRuntimeEvent } from "@fe-site-builder/schema";
+import type { SelectionMode } from "@/store/selectionStore";
+import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/api/client";
 
-type Props = { chatId?: string; artifact?: AgenticArtifact; editing: boolean; onArtifactChange?: (artifact: AgenticArtifact) => void };
+type Props = {
+  chatId?: string;
+  artifact?: AgenticArtifact;
+  editing: boolean;
+  onArtifactChange?: (artifact: AgenticArtifact) => void;
+  // The mode-toggle/fullscreen controls are optional: this lets the merged
+  // toolbar live inside AgenticPreview (so it stays visible across every
+  // render branch, including in native fullscreen) without forcing every
+  // caller — including tests — to wire them up.
+  mode?: SelectionMode;
+  onToggleMode?: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+};
 type SelectionItem = NonNullable<Extract<PreviewRuntimeEvent, { type: "sitebuilder:select" }>["items"]>[number];
 
 const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
@@ -49,7 +64,7 @@ function withEditorRevision(existing: AgenticArtifact | undefined, revision: Age
 }
 
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
-export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: Props) {
+export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mode, onToggleMode, isFullscreen, onToggleFullscreen }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const scrollY = useRef(0);
@@ -279,22 +294,35 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
     // server falls back to the draft manifest's entryPageId on an empty path.
     const draftSrc = `${previewUrl(chatId, "draft")}?reload=${draftReloadKey}`;
     return <div className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
-      <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
-        <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
-        <span className="font-medium text-foreground">Generating…</span>
-        <span>the preview updates as the agent writes each file</span>
+      <div className="mb-2 flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+          <span className="min-w-0 truncate">
+            <span className="font-medium text-foreground">Generating…</span> the preview updates as the agent writes each file
+          </span>
+        </span>
+        {onToggleFullscreen && <span className="flex shrink-0 items-center gap-1">
+          <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+        </span>}
       </div>
       <iframe src={draftSrc} title="Agentic preview: generating" sandbox="allow-scripts allow-forms" className="min-h-[480px] w-full flex-1 border-0 bg-white shadow-sm" />
     </div>;
   }
 
-  if (!src || !page) return <div className="grid min-h-0 flex-1 place-items-center bg-muted/30 p-8 text-center text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</div>;
+  if (!src || !page) return <div className="flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
+    {onToggleFullscreen && <div className="mb-2 flex items-center justify-end gap-1 px-1">
+      <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+    </div>}
+    <div className="grid flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</div>
+  </div>;
   const sortedRevisions = [...(artifact?.revisions ?? [])].sort((a, b) => b.revision - a.revision);
   return <div ref={container} className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
     <div className="mb-2 flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
-      <span className="flex items-center gap-2">
-        <span className="font-medium text-foreground">Editing {page.title}</span>
-        {sortedRevisions.length > 1 && <label className="flex items-center gap-1">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate">
+          <span className="font-medium text-foreground">Editing {page.title}</span> · select blocks, then drag them to reflow the page
+        </span>
+        {sortedRevisions.length > 1 && <label className="flex shrink-0 items-center gap-1">
           <span className="sr-only">Preview version</span>
           <select
             aria-label="Preview version"
@@ -307,13 +335,16 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
             </option>)}
           </select>
         </label>}
-        · select blocks, then drag them to reflow the page
       </span>
-      <span className="flex items-center gap-1">
+      <span className="flex shrink-0 items-center gap-1">
         {pendingCommands.length > 0 && <Button type="button" variant="default" size="sm" className="h-7 px-2 text-xs" disabled={isSaving || !isLatest || !editing} onClick={() => void saveDraft()}>Save {pendingCommands.length}</Button>}
         <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={isSaving} onClick={() => { setPendingCommands([]); setReloadKey((value) => value + 1); }}>
           <RotateCcw className="size-3" /> {pendingCommands.length ? "Discard" : "Reload"}
         </Button>
+        {onToggleFullscreen && <>
+          <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+          <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+        </>}
       </span>
     </div>
     {!isLatest && <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-2 py-1.5 text-xs text-muted-foreground">

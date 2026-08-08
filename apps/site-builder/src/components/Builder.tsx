@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Maximize2, MousePointer2 } from "lucide-react";
 import { type ContentImage, type SectionNode } from "@fe-site-builder/schema";
 import { useSessionsStore, type Session } from "@/store/sessions";
 import { useSelectionStore } from "@/store/selectionStore";
 import { RuntimeProvider } from "@/chat/RuntimeProvider";
 import { Thread } from "@/components/assistant-ui/thread";
 import { SiteRenderer } from "@/preview/SiteRenderer";
-import { Button } from "@/components/ui/button";
+import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
 import { bestIntersectingSection } from "@/editor/selection";
 import { AgenticPreview } from "@/preview/AgenticPreview";
@@ -158,31 +157,28 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
         </div>
       </RuntimeProvider>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-4 py-2">
-          <Button
-            type="button"
-            variant={mode === "select" ? "default" : "outline"}
-            size="sm"
-            onClick={() => setMode(mode === "select" ? "off" : "select")}
-          >
-            <MousePointer2 className="size-3.5" /> {mode === "select" ? "Editing" : "Preview"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void togglePreviewFullscreen()}
-            aria-label={isPreviewFullscreen ? "Exit fullscreen preview" : "View preview fullscreen"}
-          >
-            <Maximize2 className="size-3.5" />
-            {isPreviewFullscreen ? "Fullscreen" : "Fullscreen"}
-          </Button>
-        </div>
+        {generationMode !== "agentic" && <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-4 py-2">
+          <PreviewModeControls
+            mode={mode}
+            onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
+            isFullscreen={isPreviewFullscreen}
+            onToggleFullscreen={() => void togglePreviewFullscreen()}
+          />
+        </div>}
         <div
           ref={previewFullscreenRef}
           className={`flex min-h-0 flex-1 flex-col ${isPreviewFullscreen ? "bg-muted/30" : ""}`}
         >
-          {generationMode === "agentic" ? <AgenticPreview chatId={activeSession.apiChatId} artifact={activeSession.agentic} editing={mode === "select"} onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)} /> : <div
+          {generationMode === "agentic" ? <AgenticPreview
+            chatId={activeSession.apiChatId}
+            artifact={activeSession.agentic}
+            editing={mode === "select"}
+            onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)}
+            mode={mode}
+            onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
+            isFullscreen={isPreviewFullscreen}
+            onToggleFullscreen={() => void togglePreviewFullscreen()}
+          /> : <div
             ref={previewRef}
             className={`relative min-h-0 flex-1 overflow-auto bg-muted/30 p-4 ${mode === "select" ? "cursor-crosshair" : ""}`}
             onPointerDown={handlePointerDown}
