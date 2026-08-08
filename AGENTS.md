@@ -6,31 +6,74 @@ authoritative and don't fork the content.
 
 ## What this is
 
-A frontend-only, conversational website builder: the user describes a site
-in a chat interface, an LLM builds it as a structured document (not raw
-HTML), and it renders live in a sandboxed preview. Originally a take-home
-assignment (see `docs/initial research/`); the brief and the resulting
-design decisions are worth reading before making architectural changes —
-`docs/agentic-landing-page-builder-technical-design.md` and
-`docs/select-mode-and-quick-edit-design.md` in particular.
+A conversational website builder: the user describes a site in a chat
+interface and an LLM builds it, rendering live in a sandboxed preview.
+Originally a take-home assignment (see `docs/initial research/`); the brief
+and the resulting design decisions are worth reading before making
+architectural changes — `docs/agentic-landing-page-builder-technical-design.md`,
+`docs/select-mode-and-quick-edit-design.md`, and the ADRs in `docs/adr/`
+in particular.
+
+There are now **two generation paths** for a chat (see
+`docs/adr/0002-dual-generation-architecture.md`):
+
+- **Structured** (default): the LLM never emits HTML. It picks sections from
+  a fixed registry and fills in content fields, streamed client-side against
+  Ollama Cloud. This is the original take-home path.
+- **Agentic**: for requests needing multiple pages or agent-authored layout.
+  A server-only Claude Agent SDK adapter edits a staged copy of a static
+  project (ordinary HTML/CSS, no scripts), which is validated and atomically
+  promoted to a new immutable revision, then served from an isolated
+  per-revision origin.
+
+A chat may hold both artifacts; neither is implicitly converted into the
+other. Structured-path decisions below still apply where they overlap;
+agentic-path-specific decisions are called out separately.
 
 ## Workspace layout
 
-npm workspaces, two packages:
+npm workspaces, three apps and four packages:
 
-- `packages/schema` — framework-agnostic types + pure logic: the
-  `SiteDocument`/`SectionNode`/`SiteTheme` shapes, the section variant
-  registry, brand profile types, theme/palette derivation (`colord`), and
-  runtime validation guards for untrusted (LLM) input. No React, no DOM.
-- `apps/site-builder` — the Vite + React 19 + TypeScript app, plus a small
-  `server/` directory of Vite dev-server middleware (the LLM proxy and
-  stock-photo search — see below).
+- `apps/site-builder` — the Vite + React 19 + TypeScript app (the chat UI,
+  structured-document renderer, and select-mode/quick-edit overlay), plus a
+  small `server/` directory of Vite dev-server middleware (the Ollama proxy
+  and stock-photo search for the structured path — see below).
+- `apps/api` — the plain Node HTTP boundary for the **agentic** path only.
+  Owns SQLite persistence, revisioned static projects, the Claude Agent
+  SDK adapter, and serving promoted revisions. Never runs in the browser.
+  See `apps/api/README.md`.
+- `apps/preview-host` — local-only reverse proxy giving every promoted
+  agentic revision an isolated origin at
+  `http://<chat-id>--<revision>.localhost:8788/`, forwarding to `apps/api`.
+  See `apps/preview-host/README.md`.
+- `packages/schema` — framework-agnostic types + pure logic shared by both
+  paths: the `SiteDocument`/`SectionNode`/`SiteTheme` shapes, the section
+  variant registry, brand profile types, theme/palette derivation
+  (`colord`), and runtime validation guards for untrusted (LLM) input. No
+  React, no DOM.
+- `packages/agentic-engine` — server-only implementation of the agentic
+  path: stages a project copy, runs the constrained Claude Agent SDK against
+  only that directory, validates the result, and atomically promotes a new
+  revision. See `packages/agentic-engine/README.md` for the tool/safety
+  model.
+- `packages/preview-runtime` — the *only* executable code injected into
+  agent-authored static previews (theme tokens, selection, drag/reorder,
+  inline rich-text editing, postMessage validation). Browser-safe,
+  Node-free; `apps/api` serializes it into each response under a
+  nonce-bearing CSP. Treat every parent/iframe message as untrusted until
+  validated. See `packages/preview-runtime/README.md`.
+- `packages/storage` — server-only SQLite persistence for chats, canonical
+  business context, and agentic revision metadata; enforces optimistic
+  revision promotion (`RevisionConflictError` on stale writes). See
+  `packages/storage/README.md`.
 
-Both are referenced from the app via `@fe-site-builder/schema`, resolved
-directly to source (no build step for the package — `moduleResolution:
-"bundler"` + `main`/`types` pointing at `src/index.ts`).
+All packages are referenced by workspace name (e.g. `@fe-site-builder/schema`),
+resolved directly to source — no build step for `packages/*`
+(`moduleResolution: "bundler"` + `main`/`types` pointing at `src/index.ts`).
 
 ## Core architectural decisions (don't casually violate these)
+
+Structured path:
 
 - **The LLM never emits HTML.** It picks sections from a fixed registry
   (`packages/schema/src/registry.ts`) and fills in content fields. This is
@@ -70,39 +113,72 @@ directly to source (no build step for the package — `moduleResolution:
   `credit` handling in `validate.ts` / `sections.tsx` for the pattern and
   why (a strict rejection there once nuked entire valid generations).
 
+Agentic path:
+
+- **Generated pages may not contain scripts, and the only executable code in
+  a preview is `packages/preview-runtime`.** The agent writes ordinary
+  static HTML/CSS; `apps/api` serializes the preview runtime into each
+  response under a nonce-bearing CSP. Don't add a code path that lets
+  agent-authored `<script>` tags survive validation.
+- **The Claude Agent SDK is constrained to a staging directory with a
+  minimal tool set** (`Read`/`Write`/`Edit`/`Glob`/`Grep` only — no shell,
+  no general web access, no subagents). See
+  `packages/agentic-engine/README.md` for the current allow-list before
+  widening it; that's a deliberate safety boundary, not an oversight.
+- **Promotion is atomic and revisioned, never an in-place mutation.** A
+  staged project is validated as a whole and promoted to a new immutable
+  revision; `packages/storage` enforces optimistic concurrency
+  (`RevisionConflictError`) so a stale write can't clobber a newer
+  revision.
+- **`data-builder-id` is builder infrastructure, not part of the model
+  contract.** Per `docs/adr/0003-builder-owned-element-identities.md`, the
+  agentic engine decorates eligible elements with opaque IDs after
+  promotion-time validation, preserving existing valid ones. Don't prompt
+  the model to author or preserve these IDs itself, and don't use
+  filename+XPath as a cross-rewrite identity key — it isn't stable across
+  sibling insertion or drag/drop.
+
 ## Running things
 
 Always from the repo root (npm workspaces):
 
 ```bash
 npm install
-npm run dev          # starts the Vite app, API, and local revision-preview host
+npm run dev          # scripts/dev.mjs: Vite app (5173), API (8787), preview host (8788)
 npm test              # vitest across every workspace package (root vitest.config.ts uses `projects`)
 npm run typecheck     # tsc -b --noEmit in every workspace package
-npm run build          # production build
+npm run build          # production build (site-builder, api, preview-host)
 ```
 
-Don't `cd` into `apps/site-builder` and run `npm install` there — it's a
-workspace member, not an independent package; installing from root keeps
-the lockfile and hoisting correct.
+Don't `cd` into a workspace member and run `npm install` there — installing
+from root keeps the lockfile and hoisting correct across all `apps/*` and
+`packages/*`.
 
 ## Environment variables
 
-Create a single `.env` file at the **repo root** (not inside
-`apps/site-builder`) — `vite.config.ts` loads it via `loadEnv` pointed
-explicitly at the repo root since that's not Vite's default lookup
-location for a workspace member.
+Create a single `.env` file at the **repo root** (not inside any workspace
+member) — `vite.config.ts` and `apps/api` both load it via `loadEnv`/`dotenv`
+pointed explicitly at the repo root.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `OLLAMA_CLOUD_KEY` | Yes | Ollama Cloud API key (ollama.com/settings/keys). Without it, `/api/chat` returns a 500 with a clear message — nothing else in the app works. |
-| `PEXELS_API_KEY` | No | Enables the model's stock-photo search tool for hero/gallery images. Without it, generation proceeds normally, just without real photos (the model falls back to placeholders). |
-| `ANTHROPIC_API_KEY` | No | Enables agentic static-project generation in `apps/api`. It is read only by the API process; without it, the structured path remains available. |
+| `OLLAMA_CLOUD_KEY` | Yes | Ollama Cloud API key (ollama.com/settings/keys), used by the structured path. Without it, `/api/chat` returns a 500 with a clear message — nothing else about structured generation works. |
+| `PEXELS_API_KEY` | No | Enables real stock-photo search for both paths (structured-path hero/gallery images via `apps/site-builder/server`, and the agentic engine's in-process Pexels MCP tool). Without it, generation proceeds normally with placeholders. |
+| `ANTHROPIC_API_KEY` | No | Enables agentic static-project generation in `apps/api`/`packages/agentic-engine`. Read only by the API process; without it, the structured path remains fully available and agentic mode reports generation as unavailable. |
 | `CLAUDE_AGENT_MODEL` | No | Optional Claude Code model alias or ID for agentic generation; defaults to `haiku`. |
+| `API_PORT` | No | Port for `apps/api`; defaults to `8787`. |
+| `SITE_BUILDER_DATA_DIR` | No | Overrides where `apps/api` stores SQLite + revisioned static projects (default: repo-root `data/`, gitignored). |
+| `BUILDER_ORIGIN` | No | Origin `apps/api` treats as the trusted builder frontend; defaults to `http://localhost:5173`. |
+| `PREVIEW_HOST_PORT` | No | Port for `apps/preview-host`; defaults to `8788`. |
+| `PREVIEW_API_ORIGIN` | No | Upstream API origin `apps/preview-host` proxies to; defaults to `http://localhost:8787`. |
+| `VITE_PREVIEW_ORIGIN` | No | Client-side origin the site-builder app points at for revision previews; keep aligned with `PREVIEW_HOST_PORT`. |
 
-Never commit `.env` — it's gitignored. Never put secrets in `VITE_`-prefixed
-vars; those get inlined into the client bundle. These two are read
-server-side only, inside Vite dev-server middleware (`server/*.ts`).
+Never commit `.env` — it's gitignored. Never put provider secrets
+(`OLLAMA_CLOUD_KEY`, `PEXELS_API_KEY`, `ANTHROPIC_API_KEY`) in `VITE_`-prefixed
+vars; those get inlined into the client bundle. They're read server-side
+only — inside Vite dev-server middleware (`apps/site-builder/server/*.ts`)
+for the structured path, and inside `apps/api`/`packages/agentic-engine` for
+the agentic path.
 
 ## Testing conventions
 
@@ -114,12 +190,16 @@ server-side only, inside Vite dev-server middleware (`server/*.ts`).
   either (`ResizeObserver`, `getBoundingClientRect`, `<canvas>`) needs a
   polyfill/mock in `src/test/setup.ts` or a defensive runtime check, not
   an assumption it'll just work in tests.
-- For anything involving the real LLM (prompt changes, streaming/parsing
-  logic, generation UX), verify live against the real model via the
-  `dev-browser` skill in addition to unit tests — this repo's history has
-  multiple bugs that only a live run surfaced (malformed model output,
-  a genuine data-loss bug in the retry path). Don't consider LLM-adjacent
-  changes done on unit tests alone.
+- For anything involving a real LLM (structured-path prompt/streaming
+  changes, or agentic-path Claude Agent SDK/prompt changes), verify live
+  against the real model via the `dev-browser` skill in addition to unit
+  tests — this repo's history has multiple bugs that only a live run
+  surfaced (malformed model output, a genuine data-loss bug in the retry
+  path). Don't consider LLM-adjacent changes done on unit tests alone.
+- `apps/api`, `packages/agentic-engine`, `packages/preview-runtime`, and
+  `packages/storage` each have their own vitest suite (`npm test -w
+  @fe-site-builder/<name>`), still discovered by the root `projects`
+  config — no jsdom involved for the server-only packages.
 - Pure logic (parsers, validators, palette/color math, retry semantics)
   should be extracted into standalone functions and unit-tested directly,
   not only exercised indirectly through a React component — see
