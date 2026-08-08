@@ -42,9 +42,11 @@ import {
   ErrorPrimitive,
   groupPartByType,
   MessagePrimitive,
+  QueueItemPrimitive,
   SuggestionPrimitive,
   ThreadPrimitive,
   type ToolCallMessagePartComponent,
+  useAui,
   useAuiState,
   unstable_useComposerInput,
 } from "@assistant-ui/react";
@@ -60,6 +62,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
+  FastForwardIcon,
   MicIcon,
   MegaphoneIcon,
   MoreHorizontalIcon,
@@ -70,6 +73,7 @@ import {
   SquareIcon,
   TicketIcon,
   UsersIcon,
+  XIcon,
 } from "lucide-react";
 import {
   createContext,
@@ -423,12 +427,25 @@ const Composer: FC = () => {
   const setBrief = useMarketingBriefStore((state) => state.setBrief);
   const setGenerationMode = useSessionsStore((state) => state.setGenerationMode);
   const generationMode = activeSession?.generationMode ?? "structured";
+  const aui = useAui();
 
   return (
-    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+    <ComposerPrimitive.Root
+      className="aui-composer-root relative flex w-full flex-col"
+      onSubmit={(event) => {
+        // The primitive's default submit steers (aborts + interrupts) while a
+        // run is in flight, since `composer.send()` with no options resolves
+        // `steer` from `isRunning`. Enter/plain-submit should queue instead —
+        // only the explicit "stop and send" action (ComposerAction below)
+        // should steer.
+        event.preventDefault();
+        aui.composer.send({ steer: false });
+      }}
+    >
       <CampaignBriefEditor brief={brief} setBrief={setBrief} />
       <CampaignBriefInputSync brief={brief} />
       <ComposerSelectionFocus targetLabel={target ? sectionLabel(target) : undefined} />
+      <AgenticReferenceFocus />
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
           data-slot="aui_composer-shell"
@@ -440,6 +457,7 @@ const Composer: FC = () => {
             </div>
           )}
           <ComposerAttachments />
+          <ComposerQueueList />
           <ComposerPrimitive.Input
             placeholder="Send a message..."
             className={cn(
@@ -459,6 +477,44 @@ const Composer: FC = () => {
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
+  );
+};
+
+/**
+ * Up to ~5 rows visible at once, scrolling for more — queued messages waiting
+ * to run after the current generation finishes.
+ */
+const ComposerQueueList: FC = () => {
+  const queueLength = useAuiState((s) => s.composer.queue.length);
+  if (queueLength === 0) return null;
+
+  return (
+    <div
+      data-slot="aui_composer-queue"
+      className="flex max-h-[180px] flex-col gap-0.5 overflow-y-auto rounded-lg border border-border/60 bg-muted/30 p-1"
+      aria-label="Queued messages"
+    >
+      <ComposerPrimitive.Queue>
+        {({ queueItem }) => (
+          <div className="group/queue-item flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground">
+            <FastForwardIcon className="size-3 shrink-0 opacity-60" aria-hidden />
+            <QueueItemPrimitive.Text className="min-w-0 flex-1 truncate" />
+            <QueueItemPrimitive.Remove asChild>
+              <TooltipIconButton
+                tooltip="Remove from queue"
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-5 shrink-0 rounded-full opacity-0 group-hover/queue-item:opacity-100"
+                aria-label={`Remove queued message: ${queueItem.parts.find((part) => part.type === "text")?.text ?? ""}`}
+              >
+                <XIcon className="size-3" />
+              </TooltipIconButton>
+            </QueueItemPrimitive.Remove>
+          </div>
+        )}
+      </ComposerPrimitive.Queue>
+    </div>
   );
 };
 
@@ -532,11 +588,37 @@ const ComposerSelectionFocus: FC<{ targetLabel?: string }> = ({ targetLabel }) =
   return null;
 };
 
+/** Receives an editor handoff without coupling the cross-origin iframe to assistant-ui. */
+const AgenticReferenceFocus: FC = () => {
+  const { setText, value } = unstable_useComposerInput();
+
+  useEffect(() => {
+    const referenceSelection = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (typeof detail !== "object" || detail === null) return;
+      const reference = detail as { pageId?: unknown; pageTitle?: unknown; ids?: unknown };
+      if (typeof reference.pageId !== "string" || typeof reference.pageTitle !== "string"
+        || !Array.isArray(reference.ids) || !reference.ids.every((id) => typeof id === "string")) return;
+      const label = `@HTML selection — ${reference.pageTitle} (${reference.pageId}): ${reference.ids.join(", ")}`;
+      setText(value ? `${value}\n\n${label}` : `${label}\n\n`);
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus());
+    };
+    document.addEventListener("sitebuilder:agentic-reference", referenceSelection);
+    return () => document.removeEventListener("sitebuilder:agentic-reference", referenceSelection);
+  }, [setText, value]);
+
+  return null;
+};
+
 const ComposerAction: FC<{
   briefActive?: boolean;
   generationMode: "structured" | "agentic";
   onGenerationModeChange: (mode: "structured" | "agentic") => void;
 }> = ({ briefActive = false, generationMode, onGenerationModeChange }) => {
+  const aui = useAui();
+  const canSend = useAuiState((s) => s.composer.canSend);
+  const isRunning = useAuiState((s) => s.thread.isRunning);
+
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
       <div className="flex items-center gap-1.5">
@@ -587,21 +669,6 @@ const ComposerAction: FC<{
             </ComposerPrimitive.StopDictation>
           </AuiIf>
         </AuiIf>}
-        <AuiIf condition={(s) => !s.thread.isRunning}>
-          <ComposerPrimitive.Send asChild>
-            <TooltipIconButton
-              tooltip="Send message"
-              side="bottom"
-              type="button"
-              variant="default"
-              size="icon"
-              className="aui-composer-send size-7 rounded-full"
-              aria-label="Send message"
-            >
-              <ArrowUpIcon className="aui-composer-send-icon size-4.5" />
-            </TooltipIconButton>
-          </ComposerPrimitive.Send>
-        </AuiIf>
         <AuiIf condition={(s) => s.thread.isRunning}>
           <ComposerPrimitive.Cancel asChild>
             <Button
@@ -615,6 +682,37 @@ const ComposerAction: FC<{
             </Button>
           </ComposerPrimitive.Cancel>
         </AuiIf>
+        {isRunning && canSend && (
+          <TooltipIconButton
+            tooltip="Stop and send now"
+            side="bottom"
+            type="button"
+            variant="default"
+            size="icon"
+            onClick={() => aui.composer.send({ steer: true })}
+            className="aui-composer-steer size-7 rounded-full"
+            aria-label="Stop generating and send this message now"
+          >
+            <FastForwardIcon className="aui-composer-steer-icon size-4" />
+          </TooltipIconButton>
+        )}
+        {/* Once a queue adapter is wired in, a bare send() steers (aborts +
+            interrupts) by default while running. This button explicitly
+            passes steer:false so it queues behind the current run instead —
+            "Stop and send now" above is the only steering action. */}
+        <TooltipIconButton
+          tooltip={isRunning ? "Add to queue" : "Send message"}
+          side="bottom"
+          type="button"
+          variant="default"
+          size="icon"
+          disabled={!canSend}
+          onClick={() => aui.composer.send({ steer: false })}
+          className="aui-composer-send size-7 rounded-full"
+          aria-label={isRunning ? "Add message to queue" : "Send message"}
+        >
+          <ArrowUpIcon className="aui-composer-send-icon size-4.5" />
+        </TooltipIconButton>
       </div>
     </div>
   );

@@ -1,9 +1,11 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider,
+  createMessageQueue,
   useExternalStoreRuntime,
   WebSpeechDictationAdapter,
   type AppendMessage,
+  type MessageQueueController,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { useSessionsStore, type ChatMessage } from "@/store/sessions";
@@ -25,14 +27,35 @@ import {
 const convertMessage = (message: ChatMessage): ThreadMessageLike => ({
   id: message.id,
   role: message.role,
-  content: [{ type: "text", text: message.content }],
+  content: [
+    ...(message.reasoning
+      ? [{
+          type: "reasoning" as const,
+          text: message.reasoning,
+          status: { type: message.reasoningStatus === "running" ? "running" as const : "complete" as const },
+        }]
+      : []),
+    { type: "text", text: message.content },
+  ],
   createdAt: new Date(message.createdAt),
+  // Drives MessagePrimitive.Error/ErrorPrimitive.Message (see thread.tsx's
+  // MessageError) — they only render for status.type "incomplete" with
+  // reason "error", so a cancelled turn (which sets no `error`) deliberately
+  // stays outside this and shows only its plain "Generation cancelled."
+  // content, not the red error box.
+  ...(message.error
+    ? { status: { type: "incomplete" as const, reason: "error" as const, error: message.error } }
+    : {}),
 });
 
 // Shown until the first section streams in — real per-section progress
 // (each one popping into the preview fully-formed) is the glass-wall
 // signal after that.
 const INITIAL_STATUS = "Thinking…";
+
+// A stable empty-array identity so the `suggestions` useMemo below doesn't
+// invalidate on every render when there are none.
+const EMPTY_SUGGESTIONS: { prompt: string }[] = [];
 
 // Generation-activity labels render on one line next to a status dot, so a
 // multi-sentence agent message gets a short label here; the full text still
@@ -52,6 +75,30 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const updateMessageContent = useSessionsStore(
     (state) => state.updateMessageContent,
   );
+  const updateMessageReasoning = useSessionsStore(
+    (state) => state.updateMessageReasoning,
+  );
+  const setMessageError = useSessionsStore((state) => state.setMessageError);
+  const setMessageSuggestions = useSessionsStore((state) => state.setMessageSuggestions);
+  // ThreadFollowupSuggestions reads thread.suggestions, a single thread-level
+  // array — not message-scoped — so this derives it from whichever message is
+  // currently last. A fresh user message (no suggestions) or a mid-run
+  // assistant placeholder naturally clears it; AuiIf also hides the row
+  // entirely while running, so a stale array here never surfaces mid-stream.
+  // Selected as the raw string[] (a stable reference, only reassigned by
+  // setMessageSuggestions) and mapped to `{prompt}[]` in a separate useMemo —
+  // mapping directly inside the Zustand selector would return a new array
+  // identity every render and defeat its change-detection entirely.
+  const latestSuggestions = useSessionsStore((state) => {
+    const lastMessage = sessionId
+      ? state.sessions[sessionId]?.messages.at(-1)
+      : undefined;
+    return lastMessage?.suggestions;
+  });
+  const suggestions = useMemo(
+    () => latestSuggestions?.map((prompt) => ({ prompt })) ?? EMPTY_SUGGESTIONS,
+    [latestSuggestions],
+  );
   const appendGenerationEvent = useSessionsStore((state) => state.appendGenerationEvent);
   const finishGeneration = useSessionsStore((state) => state.finishGeneration);
   const updateSite = useSessionsStore((state) => state.updateSite);
@@ -61,6 +108,37 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const modelId = useModelStore((state) => state.selectedModelId);
   const [isRunning, setIsRunning] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  // A queued/steering turn is dispatched by the queue library itself, outside
+  // any React event handler, so it needs a ref to always call the latest
+  // `runTurn` closure rather than one captured when the queue was created.
+  const runTurnRef = useRef<(message: AppendMessage) => Promise<void>>(async () => {});
+  const queueControllerRef = useRef<MessageQueueController | null>(null);
+  if (!queueControllerRef.current) {
+    queueControllerRef.current = createMessageQueue({
+      run: (message) => {
+        void runTurnRef.current(message);
+      },
+      cancel: () => abortRef.current?.abort(),
+    });
+  }
+  const queueController = queueControllerRef.current;
+  useEffect(() => {
+    // Queued items resolve against whichever session is active when they
+    // dequeue, not when they were queued. Rather than misattribute a queued
+    // message to the session the user has switched to, drop it.
+    return () => queueController.clear();
+  }, [sessionId, queueController]);
+  // useExternalStoreRuntime only re-syncs the rendered queue list when
+  // RuntimeProvider itself re-renders (e.g. a Zustand-driven message
+  // update). A queue mutation that doesn't also touch Zustand — removing or
+  // reordering a queued item — still mutates the adapter correctly, but
+  // leaves the rendered list stale until some unrelated re-render happens
+  // to pass a fresh snapshot through. Force one directly on every mutation.
+  const [, forceQueueRerender] = useReducer((count: number) => count + 1, 0);
+  useEffect(
+    () => queueController.subscribe(() => forceQueueRerender()),
+    [queueController, forceQueueRerender],
+  );
   const dictationAdapter = useMemo(
     () =>
       WebSpeechDictationAdapter.isSupported()
@@ -77,10 +155,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     abortRef.current = controller;
     setIsRunning(true);
+    queueController.notifyBusy();
     try {
       let apiChatId = session.apiChatId;
       if (!apiChatId) {
-        updateMessageContent(sessionId, assistantMessage.id, "Creating a server-backed project…");
+        // Route through the activity log, not message.content — a lingering
+        // "Creating a server-backed project…" headline reads as stuck once
+        // later steps have long since appended below it. Keeping content at
+        // INITIAL_STATUS the whole run (same as structured mode) and letting
+        // the log carry all step detail avoids that.
+        appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "complete", label: "Creating a server-backed project" });
         const remote = await apiClient.createChat(session.title, "agentic");
         apiChatId = remote.id;
         setApiChatId(sessionId, apiChatId);
@@ -93,10 +177,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         if ((event.type === "status" || event.type === "message") && typeof (event.data as { text?: unknown }).text === "string") {
           const text = (event.data as { text: string }).text;
           // Every status/message event is a distinct step the agent took, not
-          // a replacement for the last one — append to the visible log so the
-          // whole run stays inspectable, instead of only ever showing the
-          // most recent line.
-          updateMessageContent(sessionId, assistantMessage.id, text);
+          // a replacement for the last one. appendGenerationEvent is what keeps
+          // the whole run inspectable; message.content must stay untouched here
+          // — updateMessageContent wholesale-replaces it, so calling it per
+          // event would wipe whatever the previous step showed instead of
+          // accumulating a log. (Reverted a second time — see RuntimeProvider
+          // git history/PR discussion if this keeps recurring: another
+          // concurrent edit reintroduced the per-event updateMessageContent
+          // call this comment now warns against.)
           appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "complete", label: agenticActivityLabel(text), detail: text });
         }
         if (event.type === "agentic-revision") {
@@ -111,13 +199,22 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       finishGeneration(sessionId, assistantMessage.id, "complete", "Agentic revision ready");
     } catch (error) {
       const cancelled = error instanceof DOMException && error.name === "AbortError";
-      updateMessageContent(sessionId, assistantMessage.id, cancelled ? "Generation cancelled." : `I ran into a problem: ${error instanceof Error ? error.message : "unknown error"}`);
+      if (cancelled) {
+        updateMessageContent(sessionId, assistantMessage.id, "Generation cancelled.");
+      } else {
+        // Keep the message body short and let ErrorPrimitive (MessageError,
+        // thread.tsx) carry the technical detail via `status.error` below —
+        // otherwise the same error text would render twice.
+        updateMessageContent(sessionId, assistantMessage.id, "I ran into a problem generating this.");
+        setMessageError(sessionId, assistantMessage.id, error instanceof Error ? error.message : "Unknown error");
+      }
       finishGeneration(sessionId, assistantMessage.id, "error", cancelled ? "Generation cancelled" : "Agentic generation failed");
     } finally {
       setIsRunning(false);
       abortRef.current = null;
+      queueController.notifyIdle();
     }
-  }, [addMessage, appendGenerationEvent, finishGeneration, sessionId, setAgenticArtifact, setApiChatId, updateMessageContent]);
+  }, [addMessage, appendGenerationEvent, finishGeneration, queueController, sessionId, setAgenticArtifact, setApiChatId, setMessageError, updateMessageContent]);
   const runPrompt = useCallback(
     async (input: string, history: ChatMessageInput[], targetSectionId?: string) => {
       if (!sessionId) return;
@@ -145,6 +242,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       abortRef.current = controller;
       setIsRunning(true);
+      queueController.notifyBusy();
 
       try {
         await runGeneration(controller.signal, {
@@ -190,21 +288,21 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           },
           allowedSectionId: targetSection?.id,
           setStatus: (text) => updateMessageContent(sessionId, assistantMessage.id, text),
-          setFinalMessage: (text, title) => {
+          onReasoning: (text, status) => updateMessageReasoning(sessionId, assistantMessage.id, text, status),
+          setFinalMessage: (text, title, suggestions) => {
             updateMessageContent(sessionId, assistantMessage.id, text);
+            if (suggestions?.length) setMessageSuggestions(sessionId, assistantMessage.id, suggestions);
             finishGeneration(sessionId, assistantMessage.id, "complete", "Response ready");
             if (title) renameSession(sessionId, title);
           },
         });
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
-          updateMessageContent(
-            sessionId,
-            assistantMessage.id,
-            `I ran into a problem: ${
-              error instanceof Error ? error.message : "unknown error"
-            }`,
-          );
+          // Keep the message body short and let ErrorPrimitive (MessageError,
+          // thread.tsx) carry the technical detail via `status.error` below —
+          // otherwise the same error text would render twice.
+          updateMessageContent(sessionId, assistantMessage.id, "I ran into a problem generating this.");
+          setMessageError(sessionId, assistantMessage.id, error instanceof Error ? error.message : "Unknown error");
           finishGeneration(sessionId, assistantMessage.id, "error", "Generation failed");
         } else {
           finishGeneration(sessionId, assistantMessage.id, "error", "Generation cancelled");
@@ -212,21 +310,26 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       } finally {
         setIsRunning(false);
         abortRef.current = null;
+        queueController.notifyIdle();
       }
     },
     [
       sessionId,
       addMessage,
       updateMessageContent,
+      updateMessageReasoning,
+      setMessageError,
+      setMessageSuggestions,
       appendGenerationEvent,
       finishGeneration,
+      queueController,
       updateSite,
       renameSession,
       modelId,
     ],
   );
 
-  const onNew = useCallback(
+  const runTurn = useCallback(
     async (message: AppendMessage) => {
       if (!sessionId) return;
       if (message.content[0]?.type !== "text") {
@@ -263,13 +366,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     },
     [sessionId, addMessage, setMessages, updateSite, runAgenticPrompt, runPrompt],
   );
+  runTurnRef.current = runTurn;
 
   const onReload = useCallback(
     async (parentId: string | null) => {
       if (!sessionId || !parentId) return;
       const message = useSessionsStore.getState().sessions[sessionId]?.messages.find((item) => item.id === parentId);
       if (!message || message.role !== "user") return;
-      await onNew({
+      await runTurn({
         role: "user",
         content: [{ type: "text", text: message.content }],
         parentId: null,
@@ -279,21 +383,27 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         metadata: { custom: {} },
       });
     },
-    [sessionId, onNew],
+    [sessionId, runTurn],
   );
 
   const onCancel = useCallback(async () => {
+    // Freeze the queue before aborting so a plain Stop doesn't silently
+    // auto-run whatever the user has queued next — only an explicit
+    // send/steer should resume draining it.
+    queueController.notifyCancelled();
     abortRef.current?.abort();
-  }, []);
+  }, [queueController]);
 
   const runtime = useExternalStoreRuntime({
     isRunning,
     messages,
     convertMessage,
-    onNew,
-    onEdit: onNew,
+    onNew: runTurn,
+    onEdit: runTurn,
     onReload,
     onCancel,
+    queue: queueController.adapter,
+    suggestions,
     adapters: dictationAdapter ? { dictation: dictationAdapter } : undefined,
   });
 

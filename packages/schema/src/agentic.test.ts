@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAgenticManifest, isPreviewRuntimeEvent } from "./agentic";
+import { isAgenticManifest, isEditorCommand, isPreviewRuntimeEvent } from "./agentic";
 
 describe("agentic contracts", () => {
   it("accepts a minimal multi-page manifest", () => {
@@ -14,5 +14,7 @@ describe("agentic contracts", () => {
       { id: "home", path: "/", title: "Home", file: "pages/../secret.html" },
     ] })).toBe(false);
     expect(isPreviewRuntimeEvent({ type: "sitebuilder:move", ids: ["a"], targetId: "b", position: "top" })).toBe(false);
+    expect(isEditorCommand({ type: "set-html", id: "headline", html: "Hello <strong>there</strong>" })).toBe(true);
+    expect(isEditorCommand({ type: "set-image", id: "photo", src: 4 })).toBe(false);
   });
 });

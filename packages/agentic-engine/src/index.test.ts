@@ -5,8 +5,13 @@ import { join } from "node:path";
 import { AgenticProjectService, validateStaticProject, ProjectValidationError, ClaudeAgentRunner } from "./index";
 import { SiteBuilderStorage } from "@fe-site-builder/storage";
 
-const queryMock = vi.hoisted(() => vi.fn());
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: queryMock }));
+const sdkMock = vi.hoisted(() => ({
+  query: vi.fn(),
+  createSdkMcpServer: vi.fn((options) => options),
+  tool: vi.fn((name, description, inputSchema, handler) => ({ name, description, inputSchema, handler })),
+}));
+const queryMock = sdkMock.query;
+vi.mock("@anthropic-ai/claude-agent-sdk", () => sdkMock);
 
 describe("validateStaticProject", () => {
   it("rejects agent scripts", async () => {
@@ -59,6 +64,37 @@ describe("flow-layout editing", () => {
     await expect(service.applyEditorCommand("chat", 1, "home", { type: "set-freeform-position", id: "one", breakpoint: "desktop", x: "10px", y: "20px" })).rejects.toThrow("Freeform positioning");
     storage.close();
   });
+
+  it("persists inline text and a safe uploaded image as new revisions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-inline-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": '<!doctype html><html><body><p data-builder-id="copy">Old copy</p><img data-builder-id="photo" src="/assets/old.png" alt="Old"></body></html>',
+    });
+    await service.applyEditorCommand("chat", 1, "home", { type: "set-html", id: "copy", html: "New <strong>copy</strong>" });
+    await service.applyEditorCommand("chat", 2, "home", { type: "set-image", id: "photo", src: "data:image/png;base64,aGVsbG8=" });
+    const result = await readFile(join(service.revisionDirectory("chat", 3), "pages/home.html"), "utf8");
+    expect(result).toContain("New <strong>copy</strong>");
+    expect(result).toContain("data:image/png;base64,aGVsbG8=");
+    storage.close();
+  });
+
+  it("preserves only safe inline formatting in rich-text edits", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-rich-text-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": '<!doctype html><html><body><p data-builder-id="copy">Old copy</p></body></html>',
+    });
+    await service.applyEditorCommand("chat", 1, "home", { type: "set-html", id: "copy", html: 'New <strong>copy</strong><script>alert(1)</script>' });
+    const result = await readFile(join(service.revisionDirectory("chat", 2), "pages/home.html"), "utf8");
+    expect(result).toContain("New <strong>copy</strong>alert(1)");
+    expect(result).not.toContain("<script");
+    storage.close();
+  });
 });
 
 describe("ClaudeAgentRunner session continuity", () => {
@@ -103,5 +139,20 @@ describe("ClaudeAgentRunner session continuity", () => {
 
     expect(queryMock.mock.calls[0][0].prompt).toContain("Canonical business context");
     expect(queryMock.mock.calls[0][0].prompt).toContain('"brand":"Ember"');
+  });
+
+  it("exposes only the configured Pexels MCP search tool", async () => {
+    queryMock.mockReset();
+    queryMock.mockImplementationOnce(() => sessionEvents("session-pexels"));
+    const runner = new ClaudeAgentRunner("test-key", "haiku", "pexels-key");
+
+    for await (const event of runner.run({ prompt: "build a site", projectDir: "/tmp/pexels", chatId: "chat-pexels", revision: 1 })) void event;
+
+    const options = queryMock.mock.calls[0][0].options;
+    expect(options.allowedTools).toContain("mcp__pexels__search_stock_photos");
+    expect(options.mcpServers?.pexels).toBeDefined();
+    expect(options.plugins).toEqual([expect.objectContaining({ type: "local", skipMcpDiscovery: true })]);
+    expect(options.skills).toEqual(["frontend-design:frontend-design"]);
+    expect(options.disallowedTools).toEqual(expect.arrayContaining(["Bash", "WebFetch", "WebSearch"]));
   });
 });

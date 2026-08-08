@@ -15,7 +15,7 @@ export type StreamItem =
   | { type: "brand"; profile: Partial<BrandProfile> }
   | { type: "theme"; patch: ThemePatch }
   | { type: "section"; node: SectionNode }
-  | { type: "message"; text: string; title?: string };
+  | { type: "message"; text: string; title?: string; suggestions?: string[] };
 
 function isThemePatch(value: unknown): value is ThemePatch {
   if (typeof value !== "object" || value === null) return false;
@@ -66,6 +66,13 @@ function isStreamItem(value: unknown): value is StreamItem {
   if (obj.type === "message") {
     if (typeof obj.text !== "string") return false;
     if (obj.title !== undefined && typeof obj.title !== "string") return false;
+    // Best-effort: a malformed suggestions list shouldn't invalidate an
+    // otherwise-good final message, same philosophy as the `credit` field on
+    // stock photos (see AGENTS.md) — reject only if the shape is wrong.
+    if (obj.suggestions !== undefined
+      && (!Array.isArray(obj.suggestions) || !obj.suggestions.every((s) => typeof s === "string"))) {
+      return false;
+    }
     return true;
   }
   return false;

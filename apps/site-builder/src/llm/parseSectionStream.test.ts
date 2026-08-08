@@ -81,6 +81,28 @@ describe("extractNextStreamItem", () => {
     });
   });
 
+  it("extracts a valid message item with follow-up suggestions", () => {
+    const buffer = JSON.stringify({
+      type: "message",
+      text: "Built it.",
+      suggestions: ["Add a pricing section", "Try a bolder color palette"],
+    });
+    expect(extractNextStreamItem(buffer)?.item).toEqual({
+      type: "message",
+      text: "Built it.",
+      suggestions: ["Add a pricing section", "Try a bolder color palette"],
+    });
+  });
+
+  it("rejects a message item whose suggestions aren't an array of strings", () => {
+    expect(() =>
+      extractNextStreamItem(JSON.stringify({ type: "message", text: "Built it.", suggestions: "not an array" })),
+    ).toThrow("not a");
+    expect(() =>
+      extractNextStreamItem(JSON.stringify({ type: "message", text: "Built it.", suggestions: [1, 2] })),
+    ).toThrow("not a");
+  });
+
   it("extracts a valid brand item with only some fields set", () => {
     const buffer = JSON.stringify({
       type: "brand",

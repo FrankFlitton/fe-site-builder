@@ -3,17 +3,18 @@ import { runGeneration, type RunGenerationDeps } from "./runGeneration";
 import type { SectionNode } from "@fe-site-builder/schema";
 import type { ThemePatch } from "@/llm/parseSectionStream";
 import type { GenerationEventInput } from "@/chat/generationEvents";
+import type { StreamChatChunk } from "@/llm/client";
 
 function section(id: string): SectionNode {
   return { id, kind: "hero", variant: "centered-poster", content: { headline: id } };
 }
 
-/** A stream that yields whole stream-item JSON strings, one per chunk, optionally throwing once all of them are out. */
+/** A stream that yields whole stream-item JSON strings as content chunks, one per chunk, optionally throwing once all of them are out. */
 function fakeStream(items: unknown[], andThenThrow = false) {
-  return (_signal: AbortSignal): AsyncIterable<string> => ({
+  return (_signal: AbortSignal): AsyncIterable<StreamChatChunk> => ({
     async *[Symbol.asyncIterator]() {
       for (const item of items) {
-        yield JSON.stringify(item);
+        yield { type: "content", text: JSON.stringify(item) };
       }
       if (andThenThrow) throw new Error("stream broke");
     },
@@ -24,7 +25,7 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
   deps: RunGenerationDeps;
   applied: SectionNode[][];
   statuses: string[];
-  finalMessages: { text: string; title?: string }[];
+  finalMessages: { text: string; title?: string; suggestions?: string[] }[];
   brandProfiles: unknown[];
   themePatches: ThemePatch[];
   activity: GenerationEventInput[];
@@ -32,7 +33,7 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
 } {
   const applied: SectionNode[][] = [];
   const statuses: string[] = [];
-  const finalMessages: { text: string; title?: string }[] = [];
+  const finalMessages: { text: string; title?: string; suggestions?: string[] }[] = [];
   const brandProfiles: unknown[] = [];
   const themePatches: ThemePatch[] = [];
   const activity: GenerationEventInput[] = [];
@@ -46,7 +47,7 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
     applyTheme: (patch) => themePatches.push(patch),
     onActivity: (event) => activity.push(event),
     setStatus: (text) => statuses.push(text),
-    setFinalMessage: (text, title) => finalMessages.push({ text, title }),
+    setFinalMessage: (text, title, suggestions) => finalMessages.push({ text, title, suggestions }),
     ...overrides,
   };
 
@@ -77,13 +78,71 @@ describe("runGeneration", () => {
     ]);
   });
 
+  it("threads follow-up suggestions from the final message item through to setFinalMessage", async () => {
+    const { deps, finalMessages } = makeDeps({
+      streamChat: fakeStream([
+        { type: "section", node: section("hero") },
+        {
+          type: "message",
+          text: "Built it.",
+          suggestions: ["Add a pricing section", "Try a bolder color palette"],
+        },
+      ]),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(finalMessages).toEqual([
+      { text: "Built it.", title: undefined, suggestions: ["Add a pricing section", "Try a bolder color palette"] },
+    ]);
+  });
+
+  it("streams reasoning chunks as running, then flips to complete once content starts", async () => {
+    const reasoningCalls: { text: string; status: "running" | "complete" }[] = [];
+    const { deps, finalMessages } = makeDeps({
+      streamChat: () => ({
+        async *[Symbol.asyncIterator]() {
+          yield { type: "reasoning" as const, text: "Thinking about " };
+          yield { type: "reasoning" as const, text: "the layout." };
+          yield {
+            type: "content" as const,
+            text: JSON.stringify({ type: "message", text: "Built it." }),
+          };
+        },
+      }),
+      onReasoning: (text, status) => reasoningCalls.push({ text, status }),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(reasoningCalls).toEqual([
+      { text: "Thinking about ", status: "running" },
+      { text: "Thinking about the layout.", status: "running" },
+      { text: "Thinking about the layout.", status: "complete" },
+    ]);
+    expect(finalMessages).toEqual([{ text: "Built it.", title: undefined }]);
+  });
+
+  it("does not call onReasoning when a model returns no reasoning", async () => {
+    const reasoningCalls: unknown[] = [];
+    const { deps } = makeDeps({
+      streamChat: fakeStream([{ type: "message", text: "Built it." }]),
+      onReasoning: (text, status) => reasoningCalls.push({ text, status }),
+    });
+
+    await runGeneration(new AbortController().signal, deps);
+
+    expect(reasoningCalls).toEqual([{ text: "", status: "complete" }]);
+  });
+
   it("does not mistake the closing delimiter of a JSON array for a chat reply", async () => {
     const { deps, finalMessages } = makeDeps({
       streamChat: () => ({
         async *[Symbol.asyncIterator]() {
-          yield JSON.stringify([
-            { type: "message", text: "Built it." },
-          ]);
+          yield {
+            type: "content" as const,
+            text: JSON.stringify([{ type: "message", text: "Built it." }]),
+          };
         },
       }),
     });
@@ -145,7 +204,7 @@ describe("runGeneration", () => {
     const { deps, applied, finalMessages } = makeDeps({
       streamChat: () => ({
         async *[Symbol.asyncIterator]() {
-          yield "A strong hero headline is specific, outcome-led, and easy to scan.";
+          yield { type: "content" as const, text: "A strong hero headline is specific, outcome-led, and easy to scan." };
         },
       }),
     });

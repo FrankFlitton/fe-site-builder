@@ -1,9 +1,10 @@
 import type { BrandProfile, SectionNode } from "@fe-site-builder/schema";
 import { extractNextStreamItem, type ThemePatch } from "@/llm/parseSectionStream";
 import type { GenerationEventInput } from "@/chat/generationEvents";
+import type { StreamChatChunk } from "@/llm/client";
 
 export interface RunGenerationDeps {
-  streamChat: (signal: AbortSignal) => AsyncIterable<string>;
+  streamChat: (signal: AbortSignal) => AsyncIterable<StreamChatChunk>;
   /** Called fresh at the start of every attempt — always the live current page, not a snapshot from before this turn. */
   getCurrentSections: () => SectionNode[];
   applySections: (sections: SectionNode[]) => void;
@@ -12,7 +13,13 @@ export interface RunGenerationDeps {
   /** Records validated work for the chat thread without affecting page state. */
   onActivity?: (event: GenerationEventInput) => void;
   setStatus: (text: string) => void;
-  setFinalMessage: (text: string, title?: string) => void;
+  setFinalMessage: (text: string, title?: string, suggestions?: string[]) => void;
+  /**
+   * Cumulative reasoning text for the current attempt, and whether it's
+   * still streaming. Best-effort: a model that doesn't return reasoning
+   * simply never triggers this. Reset per attempt, same as `sections`.
+   */
+  onReasoning?: (text: string, status: "running" | "complete") => void;
   /** When set, only this existing section may be changed by the stream. */
   allowedSectionId?: string;
   maxAttempts?: number;
@@ -65,8 +72,19 @@ export async function runGeneration(
 
     try {
       let buffer = "";
+      let reasoningBuffer = "";
+      let sawContentThisAttempt = false;
       for await (const chunk of deps.streamChat(signal)) {
-        buffer += chunk;
+        if (chunk.type === "reasoning") {
+          reasoningBuffer += chunk.text;
+          deps.onReasoning?.(reasoningBuffer, "running");
+          continue;
+        }
+        if (!sawContentThisAttempt) {
+          sawContentThisAttempt = true;
+          deps.onReasoning?.(reasoningBuffer, "complete");
+        }
+        buffer += chunk.text;
 
         let extracted;
         while ((extracted = extractNextStreamItem(buffer))) {
@@ -109,7 +127,7 @@ export async function runGeneration(
             });
           } else {
             sawMessage = true;
-            deps.setFinalMessage(item.text, item.title);
+            deps.setFinalMessage(item.text, item.title, item.suggestions);
           }
         }
       }

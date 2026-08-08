@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { extname, join, resolve } from "node:path";
 import { AgenticProjectService, type AgentRunner } from "@fe-site-builder/agentic-engine";
 import { previewRuntimeSource } from "@fe-site-builder/preview-runtime";
-import { isAgenticManifest, isBrandProfile, type EditorCommand, type GenerationMode } from "@fe-site-builder/schema";
+import { isAgenticManifest, isBrandProfile, isEditorCommand, type GenerationMode } from "@fe-site-builder/schema";
 import { RevisionConflictError, SiteBuilderStorage } from "@fe-site-builder/storage";
 
 type ApiOptions = {
@@ -72,7 +72,7 @@ export function createApiServer(options: ApiOptions) {
     const nonce = createHash("sha256").update(randomUUID()).digest("base64");
     const runtime = `<script nonce="${nonce}">${previewRuntimeSource({ pageId: page.id, parentOrigin: options.builderOrigin, theme: active.manifest.theme, pages: active.manifest.pages.map(({ id, path }) => ({ id, path })) })}</script>`;
     const html = injectPreviewRuntime(source, runtime, baseHref);
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-${nonce}'; base-uri 'self'; form-action 'none'` });
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; img-src 'self' data: https://images.pexels.com; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-${nonce}'; base-uri 'self'; form-action 'none'` });
     response.end(html);
   };
   const server = createServer(async (request, response) => {
@@ -122,8 +122,8 @@ export function createApiServer(options: ApiOptions) {
       }
       if (parts[0] === "api" && parts[1] === "chats" && parts[3] === "agentic" && parts[4] === "commands" && request.method === "POST") {
         const input = record(await body(request));
-        if (!input || typeof input.expectedRevision !== "number" || typeof input.pageId !== "string" || !record(input.command)) return json(response, 400, { error: "expectedRevision, pageId and command are required" });
-        return json(response, 201, await projects.applyEditorCommand(parts[2], input.expectedRevision, input.pageId, input.command as EditorCommand));
+        if (!input || typeof input.expectedRevision !== "number" || typeof input.pageId !== "string" || !isEditorCommand(input.command)) return json(response, 400, { error: "expectedRevision, pageId and valid command are required" });
+        return json(response, 201, await projects.applyEditorCommand(parts[2], input.expectedRevision, input.pageId, input.command));
       }
       if (parts[0] === "api" && parts[1] === "chats" && parts[3] === "agentic" && parts[4] === "generate" && request.method === "POST") {
         const input = record(await body(request));

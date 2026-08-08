@@ -5,13 +5,23 @@ export interface ChatMessageInput {
   content: string;
 }
 
+/**
+ * Ollama Cloud streams a reasoning-capable model's chain-of-thought as
+ * `message.thinking`, separate from `message.content`. Both can appear in
+ * the same frame, so a single line may yield a reasoning chunk, a content
+ * chunk, or both.
+ */
+export type StreamChatChunk =
+  | { type: "content"; text: string }
+  | { type: "reasoning"; text: string };
+
 interface OllamaStreamPart {
-  message?: { content?: string };
+  message?: { content?: string; thinking?: string };
   done?: boolean;
   error?: string;
 }
 
-function contentFromStreamLine(line: string): string | undefined {
+function chunksFromStreamLine(line: string): StreamChatChunk[] {
   let part: unknown;
   try {
     part = JSON.parse(line);
@@ -27,9 +37,34 @@ function contentFromStreamLine(line: string): string | undefined {
   if (typeof streamPart.error === "string" && streamPart.error) {
     throw new Error(streamPart.error);
   }
-  return typeof streamPart.message?.content === "string" && streamPart.message.content
-    ? streamPart.message.content
-    : undefined;
+
+  const chunks: StreamChatChunk[] = [];
+  if (typeof streamPart.message?.thinking === "string" && streamPart.message.thinking) {
+    chunks.push({ type: "reasoning", text: streamPart.message.thinking });
+  }
+  if (typeof streamPart.message?.content === "string" && streamPart.message.content) {
+    chunks.push({ type: "content", text: streamPart.message.content });
+  }
+  return chunks;
+}
+
+/**
+ * The proxy's error responses (server/ollama-proxy.ts's `sendJson`) are
+ * `{"error": "..."}` JSON bodies. Surface the human-readable message rather
+ * than the raw JSON text — this now renders directly in the chat's error UI
+ * (see ErrorPrimitive usage in components/assistant-ui/thread.tsx), so it
+ * needs to read cleanly, not as `{"error":"..."}`.
+ */
+function errorMessageFromResponseText(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (typeof parsed === "object" && parsed !== null && typeof (parsed as { error?: unknown }).error === "string") {
+      return (parsed as { error: string }).error;
+    }
+  } catch {
+    // Not a JSON body — fall through to the raw text.
+  }
+  return text;
 }
 
 export type OnboardingField =
@@ -100,23 +135,25 @@ export async function cleanupOnboardingAnswer(
 /**
  * Streams a chat completion through the local /api/chat proxy (see
  * server/ollama-proxy.ts), which holds the real provider API key so it
- * never reaches the browser bundle. Yields text chunks as they arrive.
+ * never reaches the browser bundle. Yields content and (best-effort)
+ * reasoning chunks as they arrive; a model that doesn't support reasoning
+ * simply never yields a "reasoning" chunk.
  */
 export async function* streamChat(
   model: string,
   messages: ChatMessageInput[],
   signal: AbortSignal,
-): AsyncGenerator<string> {
+): AsyncGenerator<StreamChatChunk> {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages }),
+    body: JSON.stringify({ model, messages, think: true }),
     signal,
   });
 
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => "");
-    throw new Error(text || `Request failed with status ${response.status}`);
+    throw new Error(errorMessageFromResponseText(text) || `Request failed with status ${response.status}`);
   }
 
   const reader = response.body.getReader();
@@ -135,8 +172,7 @@ export async function* streamChat(
         const line = buffer.slice(0, newlineIndex).trim();
         buffer = buffer.slice(newlineIndex + 1);
         if (!line) continue;
-        const content = contentFromStreamLine(line);
-        if (content) yield content;
+        yield* chunksFromStreamLine(line);
       }
     }
 
@@ -145,8 +181,7 @@ export async function* streamChat(
     buffer += decoder.decode();
     const finalLine = buffer.trim();
     if (finalLine) {
-      const content = contentFromStreamLine(finalLine);
-      if (content) yield content;
+      yield* chunksFromStreamLine(finalLine);
     }
     completed = true;
   } finally {

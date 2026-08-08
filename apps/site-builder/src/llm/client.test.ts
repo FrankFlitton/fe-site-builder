@@ -34,10 +34,45 @@ describe("streamChat", () => {
       [{ role: "user", content: "hi" }],
       new AbortController().signal,
     )) {
-      chunks.push(chunk);
+      expect(chunk.type).toBe("content");
+      chunks.push(chunk.text);
     }
 
     expect(chunks.join("")).toBe("Hello");
+  });
+
+  it("requests reasoning from the proxy", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(makeStreamResponse([JSON.stringify({ done: true })]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    for await (const _chunk of streamChat("model", [{ role: "user", content: "hi" }], new AbortController().signal)) {
+      // drain
+    }
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse(init.body as string)).toMatchObject({ think: true });
+  });
+
+  it("yields reasoning chunks separately from content chunks", async () => {
+    const lines = [
+      JSON.stringify({ message: { thinking: "Let me think" } }),
+      JSON.stringify({ message: { thinking: "...", content: "He" } }),
+      JSON.stringify({ message: { content: "llo" } }),
+      JSON.stringify({ done: true }),
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeStreamResponse(lines)));
+
+    const chunks: Array<{ type: string; text: string }> = [];
+    for await (const chunk of streamChat("gpt-oss:120b-cloud", [], new AbortController().signal)) {
+      chunks.push(chunk);
+    }
+
+    expect(chunks).toEqual([
+      { type: "reasoning", text: "Let me think" },
+      { type: "reasoning", text: "..." },
+      { type: "content", text: "He" },
+      { type: "content", text: "llo" },
+    ]);
   });
 
   it("throws when the response is not ok", async () => {
@@ -48,6 +83,20 @@ describe("streamChat", () => {
 
     const iterator = streamChat("model", [], new AbortController().signal);
     await expect(iterator.next()).rejects.toThrow("boom");
+  });
+
+  it("extracts a clean message from a JSON error response body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        body: null,
+        text: async () => JSON.stringify({ error: "OLLAMA_CLOUD_KEY is not set" }),
+      }),
+    );
+
+    const iterator = streamChat("model", [], new AbortController().signal);
+    await expect(iterator.next()).rejects.toThrow("OLLAMA_CLOUD_KEY is not set");
   });
 
   it("throws when a streamed part carries an error", async () => {
@@ -67,7 +116,7 @@ describe("streamChat", () => {
     );
 
     const chunks: string[] = [];
-    for await (const chunk of streamChat("model", [], new AbortController().signal)) chunks.push(chunk);
+    for await (const chunk of streamChat("model", [], new AbortController().signal)) chunks.push(chunk.text);
 
     expect(chunks).toEqual(["Complete"]);
   });

@@ -11,7 +11,7 @@ const service = createApiServer({
   dataDirectory: process.env.SITE_BUILDER_DATA_DIR ?? resolve(repoRoot, "data"),
   builderOrigin: process.env.BUILDER_ORIGIN ?? "http://localhost:5173",
   agentRunner: process.env.ANTHROPIC_API_KEY
-    ? new ClaudeAgentRunner(process.env.ANTHROPIC_API_KEY, process.env.CLAUDE_AGENT_MODEL ?? "haiku")
+    ? new ClaudeAgentRunner(process.env.ANTHROPIC_API_KEY, process.env.CLAUDE_AGENT_MODEL ?? "haiku", process.env.PEXELS_API_KEY)
     : undefined,
 });
 service.server.listen(port, () => console.log(`Site Builder API listening on http://localhost:${port}`));

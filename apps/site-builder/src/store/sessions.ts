@@ -24,6 +24,13 @@ export interface ChatMessage {
   targetSectionId?: string;
   /** Streaming work applied during this assistant response. */
   generationEvents?: GenerationEvent[];
+  /** Best-effort chain-of-thought text, when the model returned any. */
+  reasoning?: string;
+  reasoningStatus?: "running" | "complete";
+  /** Set when this turn's generation failed; surfaced via ErrorPrimitive. */
+  error?: string;
+  /** Best-effort follow-up prompts for what to try next, surfaced via ThreadFollowupSuggestions. */
+  suggestions?: string[];
 }
 
 export interface Session {
@@ -56,6 +63,22 @@ interface SessionsState {
     sessionId: string,
     messageId: string,
     content: string,
+  ) => void;
+  updateMessageReasoning: (
+    sessionId: string,
+    messageId: string,
+    reasoning: string,
+    status: "running" | "complete",
+  ) => void;
+  setMessageError: (
+    sessionId: string,
+    messageId: string,
+    error: string,
+  ) => void;
+  setMessageSuggestions: (
+    sessionId: string,
+    messageId: string,
+    suggestions: string[],
   ) => void;
   appendGenerationEvent: (
     sessionId: string,
@@ -181,6 +204,65 @@ export const useSessionsStore = create<SessionsState>()(
                 ...session,
                 messages: session.messages.map((message) =>
                   message.id === messageId ? { ...message, content } : message,
+                ),
+                updatedAt: Date.now(),
+              },
+            },
+          };
+        });
+      },
+
+      updateMessageReasoning: (sessionId, messageId, reasoning, status) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map((message) =>
+                  message.id === messageId
+                    ? { ...message, reasoning, reasoningStatus: status }
+                    : message,
+                ),
+                updatedAt: Date.now(),
+              },
+            },
+          };
+        });
+      },
+
+      setMessageError: (sessionId, messageId, error) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map((message) =>
+                  message.id === messageId ? { ...message, error } : message,
+                ),
+                updatedAt: Date.now(),
+              },
+            },
+          };
+        });
+      },
+
+      setMessageSuggestions: (sessionId, messageId, suggestions) => {
+        set((state) => {
+          const session = state.sessions[sessionId];
+          if (!session) return state;
+          return {
+            sessions: {
+              ...state.sessions,
+              [sessionId]: {
+                ...session,
+                messages: session.messages.map((message) =>
+                  message.id === messageId ? { ...message, suggestions } : message,
                 ),
                 updatedAt: Date.now(),
               },

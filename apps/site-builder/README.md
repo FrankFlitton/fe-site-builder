@@ -1,51 +1,30 @@
-# React + TypeScript + Vite
+# Site Builder app
 
-## Local configuration
+The Vite/React client for the conversational website builder. It owns the
+chat experience, structured document preview, brand settings, optimistic
+session state, and the agentic iframe editor.
 
-The development proxy reads environment variables from a `.env` file at the
-repository root:
+## Development
+
+Run the complete stack from the repository root:
 
 ```bash
-OLLAMA_CLOUD_KEY=...
-PEXELS_API_KEY=...
+npm run dev
 ```
 
-`PEXELS_API_KEY` is optional. When present, tool-capable models can call
-`search_stock_photos` during generation. The proxy uses the key server-side,
-searches Pexels, and returns at most eight attributed candidates. The rendered
-site displays photographer/Pexels credit and links back to the source photo.
+The app runs at `http://localhost:5173`. Its API is normally
+`http://localhost:8787`; set `VITE_API_ORIGIN` only when using another API
+origin. Agentic previews use `VITE_PREVIEW_ORIGIN` (normally
+`http://localhost:8788`).
 
-Pexels issues an API key immediately from its developer dashboard. The builder
-must retain the visible Pexels link and photographer credit required by the
-[Pexels API guidelines](https://www.pexels.com/api/documentation/).
+## Key boundaries
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+- Structured generation uses the `@fe-site-builder/schema` document contract.
+- Agentic HTML is rendered only from revisioned projects through a sandboxed,
+  cross-origin iframe. The client never receives provider credentials.
+- Browser state is optimistic. SQLite-backed artifacts and business context
+  are owned by `apps/api`.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Run `npm test -w site-builder`, `npm run typecheck -w site-builder`, or
+`npm run build -w site-builder` from the repository root for package-scoped
+checks.

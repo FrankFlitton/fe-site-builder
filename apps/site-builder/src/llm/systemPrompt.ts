@@ -29,11 +29,19 @@ element is one of these shapes, distinguished by "type":
   { "type": "section", "node": SectionNode }
 
 - The final reply, always the LAST element:
-  { "type": "message", "text": string, "title"?: string }
+  { "type": "message", "text": string, "title"?: string, "suggestions"?: string[] }
   "text" is what the user sees as your chat reply once the page is done
   (e.g. "Added a testimonials section."). Include "title" only the first
   time you build a page, or when explicitly asked to rename it — omit it
-  otherwise so the existing title is left alone.`;
+  otherwise so the existing title is left alone. "suggestions" is an
+  optional list of 2-3 short, concrete next steps the user could try on
+  THIS page next (e.g. "Add a pricing section", "Try a bolder color
+  palette", "Add customer testimonials") — help someone stuck on what to
+  do next, not generic advice. Ground each one in what the page actually
+  has or is missing right now, and vary them across turns rather than
+  repeating the same suggestion you already made. Omit "suggestions" when
+  you don't have genuinely useful, page-specific ideas — don't pad it with
+  filler.`;
 
 const CHAT_MODE = `## Conversation-only replies
 When the user asks for advice, an explanation, brainstorming, or any other

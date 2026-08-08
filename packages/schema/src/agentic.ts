@@ -45,13 +45,17 @@ export type GenerationEvent =
 export type PreviewRuntimeEvent =
   | { type: "sitebuilder:ready"; pageId: string }
   | { type: "sitebuilder:select"; ids: string[] }
-  | { type: "sitebuilder:move"; ids: string[]; targetId: string; position: "before" | "after" | "inside" }
+  | { type: "sitebuilder:move"; ids: string[]; targetId: string; position: "before" | "after" | "inside"; scrollY?: number }
+  | { type: "sitebuilder:edit-html"; id: string; html: string; scrollY?: number }
+  | { type: "sitebuilder:scroll"; y: number }
   | { type: "sitebuilder:navigate"; pageId: string }
   | { type: "sitebuilder:form-submit"; formId: string; values: Record<string, string> };
 
 export type EditorCommand =
   | { type: "set-style"; ids: string[]; property: string; value: string }
   | { type: "move"; ids: string[]; targetId: string; position: "before" | "after" | "inside" }
+  | { type: "set-html"; id: string; html: string }
+  | { type: "set-image"; id: string; src: string; alt?: string }
   | { type: "set-freeform-position"; id: string; breakpoint: "desktop" | "tablet" | "mobile"; x: string; y: string; width?: string; height?: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -83,9 +87,31 @@ export function isPreviewRuntimeEvent(value: unknown): value is PreviewRuntimeEv
     case "sitebuilder:navigate": return typeof value.pageId === "string";
     case "sitebuilder:select": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string");
     case "sitebuilder:move": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string")
-      && typeof value.targetId === "string" && ["before", "after", "inside"].includes(value.position as string);
+      && typeof value.targetId === "string" && ["before", "after", "inside"].includes(value.position as string)
+      && (value.scrollY === undefined || typeof value.scrollY === "number");
+    case "sitebuilder:edit-html": return typeof value.id === "string" && typeof value.html === "string"
+      && (value.scrollY === undefined || typeof value.scrollY === "number");
+    case "sitebuilder:scroll": return typeof value.y === "number";
     case "sitebuilder:form-submit": return typeof value.formId === "string" && isRecord(value.values)
       && Object.values(value.values).every((entry) => typeof entry === "string");
+    default: return false;
+  }
+}
+
+/** Runtime validation for untrusted browser editor commands. */
+export function isEditorCommand(value: unknown): value is EditorCommand {
+  if (!isRecord(value) || typeof value.type !== "string") return false;
+  switch (value.type) {
+    case "set-style": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string")
+      && typeof value.property === "string" && typeof value.value === "string";
+    case "move": return Array.isArray(value.ids) && value.ids.every((id) => typeof id === "string")
+      && typeof value.targetId === "string" && ["before", "after", "inside"].includes(value.position as string);
+    case "set-html": return typeof value.id === "string" && typeof value.html === "string";
+    case "set-image": return typeof value.id === "string" && typeof value.src === "string"
+      && (value.alt === undefined || typeof value.alt === "string");
+    case "set-freeform-position": return typeof value.id === "string" && ["desktop", "tablet", "mobile"].includes(value.breakpoint as string)
+      && typeof value.x === "string" && typeof value.y === "string"
+      && (value.width === undefined || typeof value.width === "string") && (value.height === undefined || typeof value.height === "string");
     default: return false;
   }
 }

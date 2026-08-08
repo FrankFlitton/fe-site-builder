@@ -2,7 +2,8 @@ import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/pro
 import { createHash, randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import { load } from "cheerio";
-import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import { isAgenticManifest, toBrandCapsule, type AgenticManifest, type AgenticRevision, type BrandProfile, type EditorCommand } from "@fe-site-builder/schema";
 import type { SiteBuilderStorage } from "@fe-site-builder/storage";
 
@@ -22,13 +23,62 @@ export const agentSkillCatalog = [
 
 const AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 const BLOCKED_AGENT_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "Agent"];
+// Vendored from Anthropic's official marketplace. The SDK supports explicit
+// local plugin paths, not marketplace installation during an agent run.
+const FRONTEND_DESIGN_PLUGIN = resolve(import.meta.dirname, "../plugins/frontend-design");
 const AGENT_SYSTEM_PROMPT = `You are building a static, multi-page website in the current working directory. You may only read, list, search, write, and edit files in this project. Do not use shell, network, browser, package-install, or task/sub-agent tools. Create or update manifest.json, pages/*.html, styles/*.css, and local assets only.
 
 manifest.json is mandatory and must be JSON matching this exact shape (with your own name/pages):
 {"version":1,"name":"Ember","entryPageId":"home","pages":[{"id":"home","path":"/","title":"Home","file":"pages/home.html"}]}
 Every page entry must have string id, path, title, and a file exactly matching pages/<filename>.html. entryPageId must equal one page id. Do not add manifest fields other than version, name, entryPageId, pages, and optional theme. Create every listed HTML file.
 
-Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers. Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Link internal pages by their manifest path (for example, /contact). The API appends a canonical business context retrieved from its database to every request: use it as authoritative for business facts, voice, calls to action, and visual direction. Do not invent facts that conflict with it. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
+Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers (and give each dropzone its own data-builder-id too). Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Link internal pages by their manifest path (for example, /contact). When the Pexels search tool is available, use it for a relevant photographic image rather than inventing an image URL; use only the URL returned by that tool and include visible photographer attribution near the image. The API appends a canonical business context retrieved from its database to every request: use it as authoritative for business facts, voice, calls to action, and visual direction. Do not invent facts that conflict with it. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
+
+const pexelsInput = z.object({
+  query: z.string().trim().min(3).max(160),
+  orientation: z.enum(["landscape", "portrait", "square"]).optional(),
+  limit: z.number().int().min(1).max(8).optional(),
+});
+
+type PexelsPhoto = {
+  id: number;
+  width: number;
+  height: number;
+  url: string;
+  photographer: string;
+  photographer_url: string;
+  alt: string;
+  src: { large2x: string; landscape: string; portrait: string };
+};
+
+async function searchPexels(input: z.infer<typeof pexelsInput>, accessKey: string) {
+  const url = new URL("https://api.pexels.com/v1/search");
+  url.searchParams.set("query", input.query);
+  url.searchParams.set("per_page", String(input.limit ?? 6));
+  if (input.orientation) url.searchParams.set("orientation", input.orientation);
+  const response = await fetch(url, { headers: { Authorization: accessKey } });
+  if (!response.ok) throw new Error(`Pexels search failed (${response.status}).`);
+  const payload = await response.json() as { photos?: PexelsPhoto[] };
+  return (payload.photos ?? []).map((photo) => ({
+    id: `pexels:${photo.id}`,
+    imageUrl: input.orientation === "portrait" ? photo.src.portrait : input.orientation === "landscape" ? photo.src.landscape : photo.src.large2x,
+    alt: photo.alt || "Pexels photo",
+    width: photo.width,
+    height: photo.height,
+    credit: { provider: "Pexels", photographerName: photo.photographer, photographerUrl: photo.photographer_url, providerUrl: photo.url },
+  }));
+}
+
+function pexelsMcpServer(accessKey: string) {
+  return createSdkMcpServer({
+    name: "pexels",
+    instructions: "Search Pexels for a concrete scene when the page benefits from a photograph. The returned URL is the only permitted remote image URL. Preserve the credit metadata in visible page attribution.",
+    alwaysLoad: true,
+    tools: [tool("search_stock_photos", "Search Pexels for concrete, credited stock photography. Use before placing a stock photo in a generated page.", pexelsInput.shape, async (input) => ({
+      content: [{ type: "text", text: JSON.stringify(await searchPexels(input, accessKey)) }],
+    }), { alwaysLoad: true })],
+  });
+}
 
 /** Server-only Agent SDK adapter, constrained to the staged project. */
 export class ClaudeAgentRunner implements AgentRunner {
@@ -37,7 +87,7 @@ export class ClaudeAgentRunner implements AgentRunner {
   // it every prompt starts a cold Claude session with no memory of prior turns.
   private readonly sessionIds = new Map<string, string>();
 
-  constructor(private readonly apiKey: string, private readonly model?: string) {}
+  constructor(private readonly apiKey: string, private readonly model?: string, private readonly pexelsApiKey?: string) {}
 
   async *run(request: AgentRunRequest): AsyncIterable<{ type: "status" | "message"; text: string }> {
     const abortController = new AbortController();
@@ -45,17 +95,21 @@ export class ClaudeAgentRunner implements AgentRunner {
     request.signal?.addEventListener("abort", abort, { once: true });
     try {
       const resume = this.sessionIds.get(request.chatId);
+      const pexels = this.pexelsApiKey ? pexelsMcpServer(this.pexelsApiKey) : undefined;
       const options: Options = {
         abortController,
         cwd: request.projectDir,
         model: this.model,
         tools: AGENT_TOOLS,
-        allowedTools: AGENT_TOOLS,
+        allowedTools: [...AGENT_TOOLS, ...(pexels ? ["mcp__pexels__search_stock_photos"] : [])],
         disallowedTools: BLOCKED_AGENT_TOOLS,
         permissionMode: "acceptEdits",
         maxTurns: 12,
         settingSources: [],
         strictMcpConfig: true,
+        plugins: [{ type: "local", path: FRONTEND_DESIGN_PLUGIN, skipMcpDiscovery: true }],
+        skills: ["frontend-design:frontend-design"],
+        ...(pexels ? { mcpServers: { pexels } } : {}),
         systemPrompt: { type: "preset", preset: "claude_code", append: AGENT_SYSTEM_PROMPT },
         env: { ...process.env, ANTHROPIC_API_KEY: this.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: "fe-site-builder" },
         ...(resume ? { resume } : {}),
@@ -157,6 +211,40 @@ function applyStyleChanges(html: string, ids: string[], changes: Array<[string, 
   return $.html();
 }
 
+function sanitizedInlineHtml(value: string): string {
+  if (value.length > 20_000) throw new Error("Text edit is too large.");
+  const $ = load(`<div id="editor-root">${value}</div>`, { xmlMode: false });
+  const allowed = new Set(["B", "BR", "EM", "I", "STRONG"]);
+  $("#editor-root *").each((_index, element) => {
+    const node = $(element);
+    if (!allowed.has(element.tagName.toUpperCase())) node.replaceWith(node.contents());
+    else node.removeAttr("style").removeAttr("class").removeAttr("id").removeAttr("href").removeAttr("src");
+  });
+  return $("#editor-root").html() ?? "";
+}
+
+function applyHtmlChange(html: string, id: string, value: string): string {
+  const $ = load(html, { xmlMode: false });
+  const node = nodeByBuilderId($, id);
+  if (!node.length) throw new Error("Selected element no longer exists.");
+  if (node.is("img, picture, source")) throw new Error("Use the image editor for images.");
+  node.html(sanitizedInlineHtml(value));
+  return $.html();
+}
+
+function applyImageChange(html: string, id: string, src: string, alt?: string): string {
+  const safeSource = /^\/assets\/[A-Za-z0-9][A-Za-z0-9._/-]*$/i.test(src)
+    || (/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(src) && src.length <= 6_000_000);
+  if (!safeSource) throw new Error("Images must be a local asset or a supported uploaded image.");
+  const $ = load(html, { xmlMode: false });
+  const node = nodeByBuilderId($, id);
+  if (!node.length) throw new Error("Selected element no longer exists.");
+  if (!node.is("img")) throw new Error("Select an image to replace it.");
+  node.attr("src", src);
+  if (alt !== undefined) node.attr("alt", alt.slice(0, 500));
+  return $.html();
+}
+
 function assertFreeformTarget(html: string, id: string): void {
   const $ = load(html, { xmlMode: false });
   const node = nodeByBuilderId($, id);
@@ -216,6 +304,14 @@ export class AgenticProjectService {
     let html = await readFile(filename, "utf8");
     if (command.type === "move") {
       await writeFile(filename, applyMoveCommand(html, command));
+      return this.promoteStaging(chatId, path, baseRevision, "editor");
+    }
+    if (command.type === "set-html") {
+      await writeFile(filename, applyHtmlChange(html, command.id, command.html));
+      return this.promoteStaging(chatId, path, baseRevision, "editor");
+    }
+    if (command.type === "set-image") {
+      await writeFile(filename, applyImageChange(html, command.id, command.src, command.alt));
       return this.promoteStaging(chatId, path, baseRevision, "editor");
     }
     if (command.type === "set-freeform-position") assertFreeformTarget(html, command.id);

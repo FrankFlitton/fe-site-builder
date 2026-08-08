@@ -19,6 +19,7 @@ function readBody(req: IncomingMessage): Promise<string> {
 interface ChatRequestBody {
   model: string;
   messages: { role: string; content: string }[];
+  think?: boolean;
 }
 
 interface OnboardingCleanupRequestBody {
@@ -298,8 +299,13 @@ export function ollamaProxyPlugin(
             messages,
             stream: true,
             // Every page-changing request from this app expects valid JSON
-            // (an array of stream items; see src/llm/systemPrompt.ts).
+            // (an array of stream items; see src/llm/systemPrompt.ts). Live
+            // testing confirmed `think` and `format: "json"` combine cleanly
+            // on Ollama Cloud for both models this app offers — reasoning
+            // streams separately via message.thinking, content stays valid
+            // JSON.
             format: "json",
+            think: body.think ?? true,
           });
 
           res.statusCode = 200;
