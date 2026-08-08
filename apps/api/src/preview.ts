@@ -37,9 +37,21 @@ export function injectPreviewRuntime(source: string, runtime: string, baseHref?:
 // chat's is seeded with a copy of its last revision instead, so this only
 // ever appears for a chat's very first run). Replaced the moment the
 // agent's first Write lands and the panel reloads.
+// Icon matches the lucide "sparkles" glyph used for the same state in the
+// React app's own empty-canvas treatment (AgenticPreview.tsx) — this stub is
+// a separate, framework-free HTML document (no build step, no Tailwind), so
+// it's hand-matched here rather than shared.
+const DRAFT_STUB_SPARKLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>`;
+
 export function draftStub(response: ServerResponse): void {
   response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  response.end("<!doctype html><html><body style=\"margin:0;height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;color:#9ca3af;background:#fafafa\"><p>Generating your site…</p></body></html>");
+  response.end(`<!doctype html><html><head><style>
+html,body{margin:0;height:100%}
+body{display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;color:#71717a;background-color:#fafafa;background-image:radial-gradient(#e4e4e7 1px,transparent 1px);background-size:14px 14px}
+.stub{display:flex;flex-direction:column;align-items:center;gap:12px}
+.stub-icon{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border:1px solid #e4e4e7;border-radius:4px;background:#fff}
+.stub p{margin:0;font-size:14px}
+</style></head><body><div class="stub"><span class="stub-icon">${DRAFT_STUB_SPARKLE_SVG}</span><p>Generating your site…</p></div></body></html>`);
 }
 
 export type ServePreviewDeps = {
