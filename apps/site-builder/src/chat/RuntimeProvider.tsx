@@ -11,6 +11,7 @@ import { useSessionsStore } from "@/store/sessions";
 import { useModelStore } from "@/store/modelStore";
 import { useBrandStore } from "@/store/brandStore";
 import { useSelectionStore } from "@/store/selectionStore";
+import { useChangeHighlightStore } from "@/store/changeHighlightStore";
 import { streamChat, type ChatMessageInput } from "@/llm/client";
 import { SYSTEM_PROMPT } from "@/llm/systemPrompt";
 import { runGeneration } from "@/chat/runGeneration";
@@ -24,6 +25,7 @@ import {
 } from "@fe-site-builder/schema";
 import { convertMessage } from "@/chat/convertMessage";
 import { useAgenticDraftStore } from "@/store/agenticDraftStore";
+import { useAgenticChangeHighlightStore } from "@/store/agenticChangeHighlightStore";
 import { agenticActivityDetail, agenticActivityLabel, agenticRevisionFromEvent, agenticTitleFromPrompt, withPromotedRevision } from "@/chat/agenticActivity";
 
 // Shown until the first section streams in — real per-section progress
@@ -212,6 +214,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             const existing = useSessionsStore.getState().sessions[sessionId]?.agentic;
             setAgenticArtifact(sessionId, withPromotedRevision(existing, revision), resolvedChatId);
             promotedRevision = revision.revision;
+            // Not persisted server-side — capture it now, off the live
+            // event, or it's gone once the stream ends.
+            if (revision.changedElementIds) {
+              useAgenticChangeHighlightStore.getState().setChanged(resolvedChatId, revision.revision, revision.changedElementIds);
+            }
           }
         }
       });
@@ -307,6 +314,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           },
           applyBrand: (profile) => useBrandStore.getState().fillMissing(profile),
           onActivity: (event) => appendGenerationEvent(sessionId, assistantMessage.id, event),
+          onSectionChanged: (id) => useChangeHighlightStore.getState().markChanged(id),
           applyTheme: (patch) => {
             updateSite(sessionId, (site) => {
               const { themeId, ...override } = patch;

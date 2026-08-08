@@ -14,6 +14,14 @@
  * shadow boundary, so a shadow root can use a font-face registered by the
  * outer document even though it can't see its CSS rules.
  */
+/**
+ * Duration of the `[data-changed]` flash below, in ms. Exported so the
+ * component that sets/clears the attribute (Builder.tsx) can time its
+ * cleanup `setTimeout` to match the CSS animation instead of duplicating
+ * the number.
+ */
+export const SECTION_CHANGE_HIGHLIGHT_MS = 1400;
+
 export const previewBaseStyles = `
   :host {
     all: initial;
@@ -82,6 +90,21 @@ export const previewBaseStyles = `
   .pv-section[data-typography="display"] .pv-heading { font-weight: 720; letter-spacing: -0.04em; font-variation-settings: 'opsz' 72, 'SOFT' 0; }
   .pv-section[data-typography="editorial"] .pv-heading { font-weight: 520; letter-spacing: -0.02em; font-variation-settings: 'opsz' 72, 'SOFT' 40; }
   .pv-section[data-typography="technical"] .pv-heading { font-weight: 700; letter-spacing: -0.02em; }
+
+  .pv-section[data-changed] {
+    animation: pv-section-flash ${SECTION_CHANGE_HIGHLIGHT_MS}ms ease-out;
+  }
+  @keyframes pv-section-flash {
+    0% {
+      outline: 3px solid #f59e0b;
+      outline-offset: 4px;
+      box-shadow: 0 0 0 6px color-mix(in srgb, #f59e0b 20%, transparent);
+    }
+    100% {
+      outline-color: transparent;
+      box-shadow: 0 0 0 0 transparent;
+    }
+  }
 
   .pv-inline-editor {
     cursor: text;

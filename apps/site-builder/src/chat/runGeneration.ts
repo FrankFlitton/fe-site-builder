@@ -12,6 +12,13 @@ export interface RunGenerationDeps {
   applyTheme: (patch: ThemePatch) => void;
   /** Records validated work for the chat thread without affecting page state. */
   onActivity?: (event: GenerationEventInput) => void;
+  /**
+   * Fired once a section id has actually landed in applied page state — so
+   * a caller can flash/outline it in the live preview. Also fired for every
+   * current section on a theme-only patch, since that visually touches
+   * every rendered section at once.
+   */
+  onSectionChanged?: (sectionId: string) => void;
   setStatus: (text: string) => void;
   setFinalMessage: (text: string, title?: string, suggestions?: string[]) => void;
   /**
@@ -112,6 +119,7 @@ export async function runGeneration(
               sections[existingIndex] = item.node;
             }
             deps.applySections([...sections]);
+            deps.onSectionChanged?.(item.node.id);
             deps.onActivity?.({
               type: "section",
               status: "complete",
@@ -123,6 +131,9 @@ export async function runGeneration(
             if (deps.allowedSectionId) continue;
             sawPageUpdateThisAttempt = true;
             deps.applyTheme(item.patch);
+            // A theme patch restyles every rendered section at once, not
+            // just one — flash them all rather than none.
+            for (const existing of sections) deps.onSectionChanged?.(existing.id);
             deps.onActivity?.({
               type: "theme",
               status: "complete",

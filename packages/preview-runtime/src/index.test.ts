@@ -166,4 +166,26 @@ describe("preview runtime", () => {
     stop();
     postMessage.mockRestore();
   });
+
+  it("flashes changed elements on the parent's command, then clears the attribute after the timeout", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<h1 data-builder-id="headline">Hello</h1><p data-builder-id="body">World</p>';
+    const stop = installPreviewRuntime({ pageId: "home", parentOrigin: "https://builder.test" });
+    const headline = document.querySelector<HTMLElement>("[data-builder-id='headline']")!;
+    const body = document.querySelector<HTMLElement>("[data-builder-id='body']")!;
+
+    window.dispatchEvent(new MessageEvent("message", {
+      source: window.parent,
+      data: { type: "sitebuilder:highlight-changed", ids: ["headline"] },
+    }));
+
+    expect(headline.dataset.sitebuilderChanged).toBe("true");
+    expect(body.dataset.sitebuilderChanged).toBeUndefined();
+
+    vi.advanceTimersByTime(1_400);
+    expect(headline.dataset.sitebuilderChanged).toBeUndefined();
+
+    stop();
+    vi.useRealTimers();
+  });
 });

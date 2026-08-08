@@ -22,13 +22,21 @@ export function agenticTitleFromPrompt(input: string): string {
   return title.length > 56 ? `${title.slice(0, 53).trimEnd()}…` : title || "Untitled site";
 }
 
+/** Best-effort: a malformed value here shouldn't sink an otherwise-valid revision, only drop the flash cue. */
+function looseChangedElementIds(value: unknown): Record<string, string[]> | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  const valid = entries.every(([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === "string"));
+  return valid ? (value as Record<string, string[]>) : undefined;
+}
+
 export function agenticRevisionFromEvent(value: unknown): AgenticRevision | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const revision = value as Record<string, unknown>;
   if (typeof revision.chatId !== "string" || !Number.isSafeInteger(revision.revision) || (revision.revision as number) < 1
     || !isAgenticManifest(revision.manifest) || typeof revision.hash !== "string" || typeof revision.createdAt !== "string"
     || (revision.source !== "agent" && revision.source !== "editor" && revision.source !== "seed")) return undefined;
-  return revision as AgenticRevision;
+  return { ...(revision as AgenticRevision), changedElementIds: looseChangedElementIds(revision.changedElementIds) };
 }
 
 export function withPromotedRevision(existing: AgenticArtifact | undefined, revision: AgenticRevision): AgenticArtifact {

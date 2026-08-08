@@ -201,6 +201,35 @@ describe("flow-layout editing", () => {
   });
 });
 
+describe("changed-element diff on promotion", () => {
+  it("attaches changedElementIds for an agent revision, but not for editor or seed sources", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-diff-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    const seeded = await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": "<main><h1>Old headline</h1><p>Body</p></main>",
+    });
+    expect(seeded.changedElementIds).toBeUndefined();
+
+    const { path, baseRevision } = await service.createStaging("chat", 1);
+    const decorated = await readFile(join(path, "pages/home.html"), "utf8");
+    const headlineId = load(decorated)("h1").attr("data-builder-id");
+    expect(headlineId).toBeDefined();
+    await writeFile(join(path, "pages/home.html"), decorated.replace("Old headline", "New headline"));
+    const agentRevision = await service.promoteStaging("chat", path, baseRevision, "agent");
+    expect(agentRevision.changedElementIds).toEqual({ home: [headlineId] });
+
+    const { path: editorPath, baseRevision: editorBase } = await service.createStaging("chat", 2);
+    const editorHtml = await readFile(join(editorPath, "pages/home.html"), "utf8");
+    await writeFile(join(editorPath, "pages/home.html"), editorHtml.replace("Body", "Body v2"));
+    const editorRevision = await service.promoteStaging("chat", editorPath, editorBase, "editor");
+    expect(editorRevision.changedElementIds).toBeUndefined();
+
+    storage.close();
+  });
+});
+
 describe("ClaudeAgentRunner session continuity", () => {
   function sessionEvents(sessionId: string) {
     return (async function* () {

@@ -84,6 +84,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   };
   let dragState: DragState | undefined;
   let editing: { node: HTMLElement; original: string } | undefined;
+  const changeTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   // Off until the parent frame explicitly turns it on (see "sitebuilder:set-edit-mode").
   // A preview opened standalone — not embedded in the builder — has no
   // parent to ever send that message, so it must default to a plain,
@@ -106,6 +107,8 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     [data-builder-id][data-sitebuilder-drop-position=before]::before,[data-builder-id][data-sitebuilder-drop-position=after]::after{content:"";position:absolute;z-index:2147483647;left:-5px;right:-5px;height:3px;border-radius:999px;background:#16a34a;box-shadow:0 0 0 2px rgb(255 255 255 / .9)}
     [data-builder-id][data-sitebuilder-drop-position=before]::before{top:-6px}
     [data-builder-id][data-sitebuilder-drop-position=after]::after{bottom:-6px}
+    [data-builder-id][data-sitebuilder-changed]{outline:2px solid #f59e0b!important;outline-offset:3px;animation:sitebuilder-changed-flash 1400ms ease-out}
+    @keyframes sitebuilder-changed-flash{0%{box-shadow:0 0 0 6px rgb(245 158 11 / .22)}100%{box-shadow:0 0 0 0 transparent}}
   `;
   document.head.append(selectionStyle);
   const syncSelection = () => {
@@ -353,6 +356,26 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       const image = builderNodeById(data.id);
       if (image?.matches("img")) image.setAttribute("src", data.src);
     }
+    if (event.source === window.parent && data?.type === "sitebuilder:highlight-changed" && Array.isArray(data.ids)
+      && data.ids.every((id) => typeof id === "string")) {
+      for (const id of data.ids) {
+        const node = builderNodeById(id);
+        if (!node) continue;
+        const pending = changeTimeouts.get(id);
+        if (pending !== undefined) {
+          // Already flashing: force a reflow so re-setting the attribute
+          // restarts the animation instead of being a no-op mutation.
+          clearTimeout(pending);
+          delete node.dataset.sitebuilderChanged;
+          void node.offsetWidth;
+        }
+        node.dataset.sitebuilderChanged = "true";
+        changeTimeouts.set(id, setTimeout(() => {
+          delete node.dataset.sitebuilderChanged;
+          changeTimeouts.delete(id);
+        }, 1_400));
+      }
+    }
   };
   document.addEventListener("click", onClick, true);
   document.addEventListener("dblclick", onDoubleClick, true);
@@ -373,6 +396,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("message", onMessage);
+    for (const timeout of changeTimeouts.values()) clearTimeout(timeout);
     selectionStyle.remove();
   };
 }

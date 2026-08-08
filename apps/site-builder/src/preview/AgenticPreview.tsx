@@ -20,6 +20,7 @@ import { apiClient } from "@/api/client";
 import { resizeImageToDataUrl } from "@/lib/image";
 import { useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { useAgenticDraftStore } from "@/store/agenticDraftStore";
+import { useAgenticChangeHighlightStore } from "@/store/agenticChangeHighlightStore";
 import { useAgenticReferenceStore } from "@/store/agenticReferenceStore";
 import { useEscapeStackStore } from "@/store/escapeStackStore";
 import {
@@ -237,6 +238,12 @@ export function AgenticPreview({
           y: scrollY.current,
         });
         postToPreview({ type: "sitebuilder:set-edit-mode", active: editing });
+        if (chatId && revision) {
+          const ids = useAgenticChangeHighlightStore
+            .getState()
+            .consume(chatId, revision, message.pageId);
+          if (ids.length) postToPreview({ type: "sitebuilder:highlight-changed", ids });
+        }
         return;
       }
       if (message.type === "sitebuilder:scroll") {

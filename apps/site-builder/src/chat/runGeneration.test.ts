@@ -30,6 +30,7 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
   themePatches: ThemePatch[];
   activity: GenerationEventInput[];
   currentSections: SectionNode[];
+  changedSectionIds: string[];
 } {
   const applied: SectionNode[][] = [];
   const statuses: string[] = [];
@@ -38,6 +39,7 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
   const themePatches: ThemePatch[] = [];
   const activity: GenerationEventInput[] = [];
   const currentSections: SectionNode[] = [];
+  const changedSectionIds: string[] = [];
 
   const deps: RunGenerationDeps = {
     streamChat: fakeStream([]),
@@ -46,17 +48,18 @@ function makeDeps(overrides: Partial<RunGenerationDeps> = {}): {
     applyBrand: (profile) => brandProfiles.push(profile),
     applyTheme: (patch) => themePatches.push(patch),
     onActivity: (event) => activity.push(event),
+    onSectionChanged: (sectionId) => changedSectionIds.push(sectionId),
     setStatus: (text) => statuses.push(text),
     setFinalMessage: (text, title, suggestions) => finalMessages.push({ text, title, suggestions }),
     ...overrides,
   };
 
-  return { deps, applied, statuses, finalMessages, brandProfiles, themePatches, activity, currentSections };
+  return { deps, applied, statuses, finalMessages, brandProfiles, themePatches, activity, currentSections, changedSectionIds };
 }
 
 describe("runGeneration", () => {
   it("applies sections as they stream and the final message once", async () => {
-    const { deps, applied, finalMessages, activity } = makeDeps({
+    const { deps, applied, finalMessages, activity, changedSectionIds } = makeDeps({
       streamChat: fakeStream([
         { type: "section", node: section("hero") },
         {
@@ -76,6 +79,7 @@ describe("runGeneration", () => {
       { type: "section", status: "complete", label: "Added hero section", detail: "centered-poster" },
       { type: "section", status: "complete", label: "Added footer section", detail: "simple" },
     ]);
+    expect(changedSectionIds).toEqual(["hero", "footer"]);
   });
 
   it("threads follow-up suggestions from the final message item through to setFinalMessage", async () => {
@@ -153,7 +157,7 @@ describe("runGeneration", () => {
   });
 
   it("applies a brand item without treating it as page content", async () => {
-    const { deps, brandProfiles, finalMessages } = makeDeps({
+    const { deps, brandProfiles, finalMessages, changedSectionIds } = makeDeps({
       streamChat: fakeStream([
         { type: "brand", profile: { name: "Fresh Roast" } },
         { type: "section", node: section("hero") },
@@ -165,10 +169,12 @@ describe("runGeneration", () => {
 
     expect(brandProfiles).toEqual([{ name: "Fresh Roast" }]);
     expect(finalMessages).toEqual([{ text: "Built it.", title: undefined }]);
+    // Only the section counts as a preview change, not the brand update.
+    expect(changedSectionIds).toEqual(["hero"]);
   });
 
   it("applies a theme-only update without requiring the model to repeat sections", async () => {
-    const { deps, themePatches, finalMessages } = makeDeps({
+    const { deps, themePatches, finalMessages, changedSectionIds, currentSections } = makeDeps({
       streamChat: fakeStream([
         {
           type: "theme",
@@ -177,6 +183,7 @@ describe("runGeneration", () => {
         { type: "message", text: "Updated the buttons with a Christmas red." },
       ]),
     });
+    currentSections.push(section("hero"), section("footer"));
 
     await runGeneration(new AbortController().signal, deps);
 
@@ -186,6 +193,8 @@ describe("runGeneration", () => {
     expect(finalMessages).toEqual([
       { text: "Updated the buttons with a Christmas red.", title: undefined },
     ]);
+    // A theme patch restyles every currently rendered section, not just one.
+    expect(changedSectionIds).toEqual(["hero", "footer"]);
   });
 
   it("falls back to a generic message when sections streamed but no closing message arrived", async () => {
@@ -305,7 +314,7 @@ describe("runGeneration", () => {
   });
 
   it("replaces an existing section by id instead of duplicating it", async () => {
-    const { deps, applied, currentSections } = makeDeps({
+    const { deps, applied, currentSections, changedSectionIds } = makeDeps({
       streamChat: fakeStream([
         { type: "section", node: { ...section("hero"), content: { headline: "v2" } } },
       ]),
@@ -317,6 +326,7 @@ describe("runGeneration", () => {
     const last = applied[applied.length - 1]!;
     expect(last).toHaveLength(1);
     expect(last[0]!.content.headline).toBe("v2");
+    expect(changedSectionIds).toEqual(["hero"]);
   });
 
   it("inserts a newly added section before an existing footer instead of after it", async () => {

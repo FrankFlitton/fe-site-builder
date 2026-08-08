@@ -60,6 +60,18 @@ describe("agenticRevisionFromEvent", () => {
     expect(agenticRevisionFromEvent(null)).toBeUndefined();
     expect(agenticRevisionFromEvent("not an object")).toBeUndefined();
   });
+
+  it("accepts a well-shaped changedElementIds map", () => {
+    const revision = { chatId: "chat-1", revision: 1, manifest: validManifest, hash: "abc", createdAt: "2024-01-01", source: "agent", changedElementIds: { home: ["builder-1", "builder-2"] } };
+    expect(agenticRevisionFromEvent(revision)?.changedElementIds).toEqual({ home: ["builder-1", "builder-2"] });
+  });
+
+  it("drops a malformed changedElementIds field without rejecting the whole revision", () => {
+    const revision = { chatId: "chat-1", revision: 1, manifest: validManifest, hash: "abc", createdAt: "2024-01-01", source: "agent", changedElementIds: { home: [1, 2] } };
+    const parsed = agenticRevisionFromEvent(revision);
+    expect(parsed).toBeDefined();
+    expect(parsed?.changedElementIds).toBeUndefined();
+  });
 });
 
 describe("withPromotedRevision", () => {

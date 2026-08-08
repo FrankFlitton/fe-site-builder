@@ -30,6 +30,12 @@ export type AgenticRevision = {
   hash: string;
   createdAt: string;
   source: "agent" | "editor" | "seed";
+  /**
+   * Element ids (per page id) an agent run actually changed, for a one-shot
+   * "this changed" preview flash. Best-effort and not persisted — present
+   * only on the live promotion event, absent on any later refetch.
+   */
+  changedElementIds?: Record<string, string[]>;
 };
 
 export type AgenticArtifact = {

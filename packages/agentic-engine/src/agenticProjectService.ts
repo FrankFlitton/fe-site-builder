@@ -5,6 +5,7 @@ import { isAgenticManifest, type AgenticManifest, type AgenticRevision, type Edi
 import type { SiteBuilderStorage } from "@fe-site-builder/storage";
 import { ALLOWED_FILES } from "./constants";
 import { injectBuilderIds } from "./builderIds";
+import { diffChangedElementIds } from "./changedElements";
 import { applyEditorCommandToHtml } from "./editorCommands";
 import { checkPageContent } from "./validator";
 
@@ -105,15 +106,61 @@ export class AgenticProjectService {
   async promoteStaging(chatId: string, staging: string, expectedRevision: number, source: AgenticRevision["source"]): Promise<AgenticRevision> {
     const manifest = await validateStaticProject(staging);
     await injectProjectBuilderIds(staging, manifest);
+    // Only an agent run gets a diff: manual editor commands already carry
+    // exact element ids client-side, and there's nothing to diff against on
+    // the very first revision.
+    const changedElementIds = source === "agent"
+      ? await this.computeChangedElementIds(chatId, expectedRevision, staging, manifest)
+      : undefined;
     const revision = expectedRevision + 1;
     const destination = projectPath(this.root, chatId, revision);
     await mkdir(join(destination, ".."), { recursive: true });
     await rename(staging, destination);
-    const record: AgenticRevision = { chatId, revision, manifest, hash: await digestDirectory(destination), source, createdAt: new Date().toISOString() };
+    const record: AgenticRevision = { chatId, revision, manifest, hash: await digestDirectory(destination), source, createdAt: new Date().toISOString(), changedElementIds };
     try { this.storage.promoteRevision(record, expectedRevision); }
     catch (error) { await rm(destination, { recursive: true, force: true }); throw error; }
     if (this.activeStaging.get(chatId) === staging) this.activeStaging.delete(chatId);
     return record;
+  }
+
+  /**
+   * Diffs each page shared between the previous revision and the newly
+   * staged one, keyed by page id — a one-shot signal for the builder to
+   * flash what an agent run actually touched. Not persisted (see
+   * AgenticRevision.changedElementIds); the previous revision's own
+   * directory is read directly rather than through `this.storage`, since
+   * that's the exact revision this promotion supersedes, independent of
+   * whatever `storage.activeRevision` reports by the time this runs.
+   */
+  private async computeChangedElementIds(
+    chatId: string,
+    expectedRevision: number,
+    staging: string,
+    manifest: AgenticManifest,
+  ): Promise<Record<string, string[]> | undefined> {
+    if (expectedRevision < 1) return undefined;
+    const previousDirectory = projectPath(this.root, chatId, expectedRevision);
+    let previousManifest: AgenticManifest;
+    try {
+      previousManifest = JSON.parse(await readFile(join(previousDirectory, "manifest.json"), "utf8")) as AgenticManifest;
+    } catch {
+      return undefined;
+    }
+    const previousFileByPageId = new Map(previousManifest.pages.map((page) => [page.id, page.file]));
+    const result: Record<string, string[]> = {};
+    for (const page of manifest.pages) {
+      const previousFile = previousFileByPageId.get(page.id);
+      // A brand-new page has nothing to diff against — it's new content,
+      // not a "changed" region within existing content.
+      if (!previousFile) continue;
+      const [previousHtml, newHtml] = await Promise.all([
+        readFile(join(previousDirectory, previousFile), "utf8"),
+        readFile(join(staging, page.file), "utf8"),
+      ]);
+      const ids = diffChangedElementIds(previousHtml, newHtml);
+      if (ids.length) result[page.id] = ids;
+    }
+    return Object.keys(result).length ? result : undefined;
   }
 
   revisionDirectory(chatId: string, revision: number): string { return projectPath(this.root, chatId, revision); }

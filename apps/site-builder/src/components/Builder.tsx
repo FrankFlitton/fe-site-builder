@@ -3,9 +3,11 @@ import { type ContentImage, type SectionNode } from "@fe-site-builder/schema";
 import { cn } from "@/lib/utils";
 import { useSessionsStore, type Session } from "@/store/sessions";
 import { useSelectionStore } from "@/store/selectionStore";
+import { useChangeHighlightStore } from "@/store/changeHighlightStore";
 import { RuntimeProvider } from "@/chat/RuntimeProvider";
 import { Thread } from "@/components/assistant-ui/thread";
 import { SiteRenderer } from "@/preview/SiteRenderer";
+import { SECTION_CHANGE_HIGHLIGHT_MS } from "@/preview/preview-styles";
 import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { SectionEditorOverlay } from "@/editor/SectionEditorOverlay";
 import { bestIntersectingSection } from "@/editor/selection";
@@ -73,6 +75,38 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
   }, []);
 
   useEscapeDismiss(isPreviewFullscreen, () => void document.exitFullscreen());
+
+  // The store's DOM lookup must happen after commit, not at the callback
+  // call site in runGeneration — a brand-new section's <section> node
+  // doesn't exist in the shadow root until React has rendered it.
+  const highlightVersion = useChangeHighlightStore((state) => state.version);
+  const highlightTimeouts = useRef<Map<string, ReturnType<typeof window.setTimeout>>>(new Map());
+  useEffect(() => {
+    if (highlightVersion === 0) return;
+    const id = useChangeHighlightStore.getState().lastChangedId;
+    const element = id ? shadowHostRef.current?.shadowRoot?.getElementById(id) : null;
+    if (!id || !element) return;
+    const pendingClear = highlightTimeouts.current.get(id);
+    if (pendingClear !== undefined) {
+      // Already flashing: force a reflow so re-setting the attribute
+      // restarts the CSS animation instead of being a no-op mutation.
+      window.clearTimeout(pendingClear);
+      element.removeAttribute("data-changed");
+      void element.offsetWidth;
+    }
+    element.setAttribute("data-changed", "true");
+    highlightTimeouts.current.set(
+      id,
+      window.setTimeout(() => {
+        element.removeAttribute("data-changed");
+        highlightTimeouts.current.delete(id);
+      }, SECTION_CHANGE_HIGHLIGHT_MS),
+    );
+  }, [highlightVersion]);
+  useEffect(() => {
+    const timeouts = highlightTimeouts.current;
+    return () => timeouts.forEach((timeout) => window.clearTimeout(timeout));
+  }, []);
 
   const togglePreviewFullscreen = async () => {
     if (document.fullscreenElement === previewFullscreenRef.current) {
