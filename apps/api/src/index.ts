@@ -93,7 +93,13 @@ export function createApiServer(options: ApiOptions) {
       const relativePath = [pageOrAsset, ...rest].join("/");
       const target = resolve(base, relativePath);
       if (!target.startsWith(resolve(base) + "/")) return json(response, 400, { error: "Unsafe path" });
-      const content = await readFile(target);
+      // A staging manifest can arrive before the stylesheet or image it
+      // references. That is a normal intermediate state while the agent is
+      // streaming files, not an API error (and must never reject the HTTP
+      // handler, which would bring down Node's server process).
+      let content: Buffer;
+      try { content = await readFile(target); }
+      catch { return json(response, 404, { error: "Preview asset not found" }); }
       response.writeHead(200, { "content-type": mime(target), "cache-control": "private, max-age=60" });
       response.end(content);
       return;
@@ -124,7 +130,7 @@ export function createApiServer(options: ApiOptions) {
     try {
       const hostedRevision = revisionHost(request.headers.host);
       if (hostedRevision && request.method === "GET") {
-        return servePreview(response, hostedRevision.chatId, hostedRevision.revision, parts[0], parts.slice(1));
+        return await servePreview(response, hostedRevision.chatId, hostedRevision.revision, parts[0], parts.slice(1));
       }
       if (request.method === "GET" && url.pathname === "/health") return json(response, 200, { ok: true });
       if (request.method === "GET" && url.pathname === "/api/chats") return json(response, 200, storage.listChats());
@@ -212,7 +218,7 @@ export function createApiServer(options: ApiOptions) {
       if (parts[0] === "preview" && parts.length >= 4 && request.method === "GET") {
         const [_, chatId, revisionPart, pageOrAsset, ...rest] = parts;
         const revision = revisionPart === "draft" ? "draft" : Number(revisionPart);
-        return servePreview(response, chatId, revision, pageOrAsset, rest, `/preview/${encodeURIComponent(chatId)}/${revisionPart}/`);
+        return await servePreview(response, chatId, revision, pageOrAsset, rest, `/preview/${encodeURIComponent(chatId)}/${revisionPart}/`);
       }
       return json(response, 404, { error: "Not found" });
     } catch (error) {
