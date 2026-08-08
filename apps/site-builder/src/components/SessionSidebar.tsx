@@ -1,4 +1,4 @@
-import { Palette, Plus } from "lucide-react";
+import { IdCard, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { useBrandStore } from "@/store/brandStore";
 import { useSessionsStore } from "@/store/sessions";
@@ -73,7 +73,7 @@ export function SessionSidebar() {
             {logo ? (
               <img src={logo} alt="" className="size-4 shrink-0 rounded-sm object-contain" />
             ) : (
-              <Palette className="size-4 shrink-0" />
+              <IdCard className="size-4 shrink-0" />
             )}
             <span className={expandableLabel}>Brand identity</span>
           </Link>
