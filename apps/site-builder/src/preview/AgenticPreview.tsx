@@ -6,6 +6,7 @@ import type { SelectionMode } from "@/store/selectionStore";
 import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/api/client";
+import emptyPreviewIllustration from "@/assets/empty-preview.png";
 
 type Props = {
   chatId?: string;
@@ -313,7 +314,12 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange, mo
     {onToggleFullscreen && <div className="mb-2 flex items-center justify-end gap-1 px-1">
       <PreviewModeControls mode={mode ?? "off"} onToggleMode={onToggleMode!} isFullscreen={!!isFullscreen} onToggleFullscreen={onToggleFullscreen} />
     </div>}
-    <div className="grid flex-1 place-items-center p-8 text-center text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</div>
+    <div className="grid flex-1 place-items-center p-8 text-center">
+      <div className="flex w-full flex-col items-center gap-4">
+        <img src={emptyPreviewIllustration} alt="" className="w-full" />
+        <p className="text-sm text-muted-foreground">Agentic generation will appear here after the API promotes its first revision.</p>
+      </div>
+    </div>
   </div>;
   const sortedRevisions = [...(artifact?.revisions ?? [])].sort((a, b) => b.revision - a.revision);
   return <div ref={container} className="relative flex min-h-0 flex-1 flex-col bg-muted/30 p-4">
