@@ -28,7 +28,14 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   };
   let dragState: DragState | undefined;
   let editing: { node: HTMLElement; original: string } | undefined;
-  let editMode = true;
+  // Off until the parent frame explicitly turns it on (see "sitebuilder:set-edit-mode").
+  // A preview opened standalone — not embedded in the builder — has no
+  // parent to ever send that message, so it must default to a plain,
+  // click-through page rather than getting stuck in edit mode forever.
+  let editMode = false;
+  // Real DOM framing state, not a message handshake — true exactly when
+  // this script is running inside the builder's sandboxed <iframe>.
+  const embedded = window.parent !== window;
   for (const [token, value] of Object.entries(options.theme ?? {})) {
     if (/^--[A-Za-z0-9-_]+$/.test(token)) document.documentElement.style.setProperty(token, value);
   }
@@ -89,8 +96,11 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       ?? (link ? options.pages?.find((page) => page.path === new URL(link.href, location.href).pathname)?.id : undefined);
     // A page link is an interaction, not an edit target. Holding a modifier
     // preserves access to link selection when its visual styling is what the
-    // user wants to edit.
-    if (destination && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+    // user wants to edit. Only hijack the click when a parent frame is
+    // actually there to receive the navigate message and swap the page —
+    // a preview opened standalone has nobody to hand off to, so it must
+    // fall through to the link's own href instead of silently going dead.
+    if (destination && embedded && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       post({ type: "sitebuilder:navigate", pageId: destination });
       return;
@@ -120,7 +130,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       postSelection();
       return;
     }
-    if (destination) {
+    if (destination && embedded) {
       event.preventDefault();
       post({ type: "sitebuilder:navigate", pageId: destination });
       return;
