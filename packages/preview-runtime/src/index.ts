@@ -5,11 +5,57 @@ export type RuntimeOptions = { pageId: string; parentOrigin: string; theme?: Rec
 /** Installs the sole allowed executable behavior in agent-authored previews. */
 export function installPreviewRuntime(options: RuntimeOptions): () => void {
   const selection = new Set<string>();
+  const editableElementSelector = "main,section,article,aside,header,footer,nav,div,figure,form,ul,ol,li,h1,h2,h3,h4,h5,h6,p,blockquote,pre,button,a,label,input,textarea,select,img,picture,video,audio";
+  const builderIdPattern = /^[A-Za-z0-9_-]+$/;
+  const builderIdHash = (value: string) => {
+    let hash = 2_166_136_261;
+    for (let index = 0; index < value.length; index++) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16_777_619);
+    }
+    return (hash >>> 0).toString(36);
+  };
+  const builderElementPath = (element: Element) => {
+    const segments: string[] = [];
+    let node: Element | null = element;
+    while (node) {
+      const tagName = node.tagName.toLowerCase();
+      const siblings = [...node.parentElement?.children ?? []].filter((sibling) => sibling.tagName.toLowerCase() === tagName);
+      segments.unshift(`${tagName}:${siblings.indexOf(node)}`);
+      node = node.parentElement;
+    }
+    return segments.join("/");
+  };
+  // Backfill legacy promoted pages that predate builder-owned IDs. The engine
+  // runs this same deterministic derivation before applying the first editor
+  // command, then promotion writes the IDs into the new revision for good.
+  const ensureBuilderIds = () => {
+    const used = new Set<string>();
+    document.querySelectorAll<HTMLElement>("[data-builder-id]").forEach((node) => {
+      const id = node.dataset.builderId;
+      if (!id || !builderIdPattern.test(id) || used.has(id)) delete node.dataset.builderId;
+      else used.add(id);
+    });
+    document.querySelectorAll<HTMLElement>(editableElementSelector).forEach((node) => {
+      if (node.dataset.builderId) return;
+      const baseId = `builder-${builderIdHash(`${options.pageId}:${builderElementPath(node)}`)}`;
+      let id = baseId;
+      let collision = 1;
+      while (used.has(id)) id = `${baseId}-${collision++}`;
+      used.add(id);
+      node.dataset.builderId = id;
+    });
+  };
   const post = (event: PreviewRuntimeEvent) => window.parent.postMessage(event, options.parentOrigin);
   const closestBuilderNode = (target: EventTarget | null): HTMLElement | null =>
     target instanceof Element ? target.closest<HTMLElement>("[data-builder-id]") : null;
   const builderNodeById = (id: string) => [...document.querySelectorAll<HTMLElement>("[data-builder-id]")]
     .find((node) => node.dataset.builderId === id);
+  // Older generated pages sometimes omitted data-builder-dropzone from an
+  // otherwise obvious content column. Direct builder-id children are the
+  // same structural signal, so accept those containers as flow targets too.
+  const acceptsFlowChildren = (node: HTMLElement) => node.dataset.builderDropzone !== undefined
+    || [...node.children].some((child) => child instanceof HTMLElement && child.dataset.builderId !== undefined);
   const textElement = (node: HTMLElement) => /^(a|button|h[1-6]|label|li|p|span)$/i.test(node.tagName);
   // Blocks remain structural units. A generated author may explicitly opt a
   // leaf in with data-builder-editable; otherwise editing a container could
@@ -40,6 +86,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     if (/^--[A-Za-z0-9-_]+$/.test(token)) document.documentElement.style.setProperty(token, value);
   }
   document.documentElement.dataset.sitebuilderRuntime = "ready";
+  ensureBuilderIds();
   const selectionStyle = document.createElement("style");
   selectionStyle.dataset.sitebuilderRuntime = "selection";
   selectionStyle.textContent = `
@@ -228,7 +275,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     clearDropTarget();
     target.dataset.sitebuilderDropTarget = "true";
     const rect = target.getBoundingClientRect();
-    const position = target.dataset.builderDropzone !== undefined && event.clientY > rect.top + rect.height * .28 && event.clientY < rect.bottom - rect.height * .28
+    const position = acceptsFlowChildren(target) && event.clientY > rect.top + rect.height * .28 && event.clientY < rect.bottom - rect.height * .28
       ? "inside"
       : event.clientY < rect.top + rect.height / 2 ? "before" : "after";
     target.dataset.sitebuilderDropPosition = position;

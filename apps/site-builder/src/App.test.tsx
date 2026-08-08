@@ -5,7 +5,7 @@ import App from "./App";
 import { useSessionsStore } from "@/store/sessions";
 import { useBrandStore } from "@/store/brandStore";
 import { useMarketingBriefStore } from "@/store/marketingBriefStore";
-import type { SectionNode } from "@fe-site-builder/schema";
+import type { AgenticRevision, SectionNode } from "@fe-site-builder/schema";
 
 beforeEach(() => {
   localStorage.clear();
@@ -134,8 +134,21 @@ describe("App", () => {
     });
   });
 
-  it("renders HTML-agent reasoning and tools as compact inspectable activity", async () => {
+  it("keeps the draft focused until the streamed revision is ready to preview", async () => {
     useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
+    const revision: AgenticRevision = {
+      chatId: "agent-chat",
+      revision: 1,
+      hash: "revision-one",
+      source: "agent",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      manifest: {
+        version: 1,
+        name: "Bakery",
+        entryPageId: "home",
+        pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }],
+      },
+    };
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (url.endsWith("/api/chats")) {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ id: "agent-chat" }) });
@@ -148,7 +161,7 @@ describe("App", () => {
           { type: "status", data: { text: "Claude is planning the site" } },
           { type: "reasoning", data: { text: "I’ll inspect the current page before I start." } },
           { type: "tool", data: { name: "Read", input: { file_path: "pages/index.html" } } },
-          { type: "agentic-revision", data: { revision: 1 } },
+          { type: "agentic-revision", data: revision },
         ]));
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
@@ -162,13 +175,16 @@ describe("App", () => {
 
     await waitFor(() => {
       expect(useSessionsStore.getState().sessions[useSessionsStore.getState().activeSessionId!]?.messages.at(-1)?.content)
-        .toBe("Your agentic HTML site is ready to review.");
+        .toBe("I’ll inspect the current page before I start.\n\nYour agentic HTML site is ready to review.");
     });
     expect(screen.getByText("Agentic revision ready")).toBeInTheDocument();
     expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
     expect(screen.getAllByText("Claude is planning the site").at(-1)).toBeInTheDocument();
-    expect(screen.getByText("I’ll inspect the current page before I start.")).toBeInTheDocument();
     expect(screen.getByText("Used tool: Read")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message input" })).toBeInTheDocument();
+    expect(useSessionsStore.getState().sessions[useSessionsStore.getState().activeSessionId!]?.messages.at(-1)?.generationEvents)
+      .not.toContainEqual(expect.objectContaining({ type: "reasoning" }));
+    await waitFor(() => expect(screen.getByTitle("Agentic preview: Home")).toBeInTheDocument());
   });
 
   it("retries an assistant response and replaces its generated page instead of compounding it", async () => {

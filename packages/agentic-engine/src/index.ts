@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/pro
 import { createHash, randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
 import { load } from "cheerio";
+import type { Element, ParentNode } from "domhandler";
 import { createSdkMcpServer, query, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { isAgenticManifest, toBrandCapsule, type AgenticManifest, type AgenticRevision, type BrandProfile, type EditorCommand } from "@fe-site-builder/schema";
@@ -22,12 +23,16 @@ export interface AgentRunner { run(request: AgentRunRequest): AsyncIterable<Agen
 /** Explicit capability boundary for a future Claude Agent SDK adapter. */
 export const agentSkillCatalog = [
   { name: "project", purpose: "Read, list, search, write, and edit only files inside the staging project." },
-  { name: "design", purpose: "Use static HTML, local CSS, semantic tokens, and stable builder IDs." },
+  { name: "design", purpose: "Use ordinary static HTML, local CSS, and semantic tokens." },
   { name: "validation", purpose: "Finish with manifest.json and at least one valid page." },
 ] as const;
 
 const AGENT_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 const BLOCKED_AGENT_TOOLS = ["Bash", "WebFetch", "WebSearch", "Task", "Agent"];
+// A site build commonly needs planning, a manifest, one or more pages,
+// styling, and validation/fixes. Leave enough room to complete that full
+// cycle without truncating a valid multi-file project midway through.
+const MAX_AGENT_TURNS = 30;
 // Vendored from Anthropic's official marketplace. The SDK supports explicit
 // local plugin paths, not marketplace installation during an agent run.
 const FRONTEND_DESIGN_PLUGIN = resolve(import.meta.dirname, "../plugins/frontend-design");
@@ -41,7 +46,7 @@ manifest.json is mandatory and must be JSON matching this exact shape (with your
 {"version":1,"name":"Ember","entryPageId":"home","pages":[{"id":"home","path":"/","title":"Home","file":"pages/home.html"}]}
 Every page entry must have string id, path, title, and a file exactly matching pages/<filename>.html. entryPageId must equal one page id. Do not add manifest fields other than version, name, entryPageId, pages, and optional theme. Create every listed HTML file.
 
-Every page needs stable data-builder-id attributes on editable elements; use data-builder-dropzone on eligible flow-layout containers (and give each dropzone its own data-builder-id too). Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Link internal pages by their manifest path (for example, /contact). When the Pexels search tool is available, use it for a relevant photographic image rather than inventing an image URL; use only the URL returned by that tool and include visible photographer attribution near the image. The API appends a canonical business context retrieved from its database to every request: use it as authoritative for business facts, voice, calls to action, and visual direction. Do not invent facts that conflict with it. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
+Never write scripts, inline event handlers, iframes, object, embed elements, or base elements. Use ordinary local CSS with semantic CSS custom properties and responsive layouts. Do not add or intentionally remove builder/editor metadata attributes; the server assigns and preserves those after validation. Pages are served at the root of a revision-specific origin, so refer to local assets with root-relative URLs such as /styles/site.css and /assets/logo.svg. Link internal pages by their manifest path (for example, /contact). When the Pexels search tool is available, use it for a relevant photographic image rather than inventing an image URL; use only the URL returned by that tool and include visible photographer attribution near the image. The API appends a canonical business context retrieved from its database to every request: use it as authoritative for business facts, voice, calls to action, and visual direction. Do not invent facts that conflict with it. Before finishing, read manifest.json and verify the required shape and referenced pages.`;
 
 const pexelsInput = z.object({
   query: z.string().trim().min(3).max(160),
@@ -97,9 +102,10 @@ const checkPageHtmlInput = z.object({
  * Lets the generating agent self-check a page against the same rules
  * `validateStaticProject` enforces as the final gate (see `checkPageContent`),
  * before it ever finishes its turn — catching a stray <script> tag or a
- * missing data-builder-id itself is much cheaper than failing the whole
- * turn after the fact and needing an outer retry (see ClaudeAgentRunner.run
- * and apps/api's generate handler for that fallback).
+ * executable content itself is much cheaper than failing the whole turn
+ * after the fact and needing an outer retry (see ClaudeAgentRunner.run and
+ * apps/api's generate handler for that fallback). Builder IDs are injected
+ * only after this content check succeeds.
  */
 function validatorMcpServer() {
   return createSdkMcpServer({
@@ -108,7 +114,7 @@ function validatorMcpServer() {
     alwaysLoad: true,
     tools: [tool(
       "check_page_html",
-      "Checks a page's HTML against the static-project content rules (no script/iframe/object/embed/base elements or inline event handlers; must include a data-builder-id). Call this before finishing any page you write or edit.",
+      "Checks a page's HTML against the static-project content rules (no script/iframe/object/embed/base elements or inline event handlers). Call this before finishing any page you write or edit.",
       checkPageHtmlInput.shape,
       async (input) => {
         const result = checkPageContent(input.html);
@@ -148,7 +154,7 @@ export class ClaudeAgentRunner implements AgentRunner {
         ],
         disallowedTools: BLOCKED_AGENT_TOOLS,
         permissionMode: "acceptEdits",
-        maxTurns: 12,
+        maxTurns: MAX_AGENT_TURNS,
         settingSources: [],
         strictMcpConfig: true,
         plugins: [
@@ -220,10 +226,54 @@ export function checkPageContent(html: string): PageContentCheck {
       reason: "Contains executable, embedded, or base content (a <script> tag, an inline event-handler attribute like onclick, or an <iframe>/<object>/<embed>/<base> element). This project has no execution sandbox for generated pages, so none of these are ever permitted.",
     };
   }
-  if (!/data-builder-id\s*=\s*["'][A-Za-z0-9_-]+["']/i.test(html)) {
-    return { ok: false, reason: "Must include at least one stable data-builder-id attribute so the page stays editable after it's generated." };
-  }
   return { ok: true };
+}
+
+const EDITABLE_ELEMENT_SELECTOR = "main,section,article,aside,header,footer,nav,div,figure,form,ul,ol,li,h1,h2,h3,h4,h5,h6,p,blockquote,pre,button,a,label,input,textarea,select,img,picture,video,audio";
+const BUILDER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+function builderIdHash(value: string): string {
+  let hash = 2_166_136_261;
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function builderElementPath($: ReturnType<typeof load>, element: Element): string {
+  const segments: string[] = [];
+  let current: Element | undefined = element;
+  while (current) {
+    const tagName = current.tagName;
+    const siblings = $(current).parent().children(tagName).toArray() as Element[];
+    segments.unshift(`${tagName}:${siblings.indexOf(current)}`);
+    const parent: ParentNode | null = current.parent;
+    current = parent && "tagName" in parent ? parent as Element : undefined;
+  }
+  return segments.join("/");
+}
+
+/** Builder-owned decoration added after agent validation, never required from the agent. */
+export function injectBuilderIds(html: string, pageId = "page"): string {
+  const $ = load(html, { xmlMode: false });
+  const used = new Set<string>();
+  $("[data-builder-id]").each((_index, element) => {
+    const id = $(element).attr("data-builder-id");
+    if (!id || !BUILDER_ID_PATTERN.test(id) || used.has(id)) $(element).removeAttr("data-builder-id");
+    else used.add(id);
+  });
+  $(EDITABLE_ELEMENT_SELECTOR).each((_index, element) => {
+    const node = $(element);
+    if (node.attr("data-builder-id")) return;
+    const baseId = `builder-${builderIdHash(`${pageId}:${builderElementPath($, element)}`)}`;
+    let id = baseId;
+    let collision = 1;
+    while (used.has(id)) id = `${baseId}-${collision++}`;
+    used.add(id);
+    node.attr("data-builder-id", id);
+  });
+  return $.html();
 }
 
 export async function validateStaticProject(directory: string): Promise<AgenticManifest> {
@@ -239,6 +289,15 @@ export async function validateStaticProject(directory: string): Promise<AgenticM
     if (!result.ok) throw new ProjectValidationError(`${page.file}: ${result.reason}`);
   }
   return parsed;
+}
+
+async function injectProjectBuilderIds(directory: string, manifest: AgenticManifest): Promise<void> {
+  for (const page of manifest.pages) {
+    const filename = join(directory, page.file);
+    const source = await readFile(filename, "utf8");
+    const decorated = injectBuilderIds(source, page.id);
+    if (decorated !== source) await writeFile(filename, decorated);
+  }
 }
 
 async function digestDirectory(directory: string): Promise<string> {
@@ -265,7 +324,8 @@ function applyMoveCommand(html: string, command: Extract<EditorCommand, { type: 
     if (node.find(target).length) throw new Error("An element cannot be moved into its own descendant.");
     return node;
   });
-  if (command.position === "inside" && target.attr("data-builder-dropzone") === undefined) throw new Error("Only declared dropzones accept nested content.");
+  const acceptsFlowChildren = target.attr("data-builder-dropzone") !== undefined || target.children("[data-builder-id]").length > 0;
+  if (command.position === "inside" && !acceptsFlowChildren) throw new Error("Only flow containers accept nested content.");
   if (command.position === "after") {
     // jQuery's target.after(node) always inserts immediately after target;
     // advance an anchor so a multi-selection preserves its visual order.
@@ -400,6 +460,7 @@ export class AgenticProjectService {
 
   async promoteStaging(chatId: string, staging: string, expectedRevision: number, source: AgenticRevision["source"]): Promise<AgenticRevision> {
     const manifest = await validateStaticProject(staging);
+    await injectProjectBuilderIds(staging, manifest);
     const revision = expectedRevision + 1;
     const destination = projectPath(this.root, chatId, revision);
     await mkdir(join(destination, ".."), { recursive: true });
@@ -427,7 +488,10 @@ export class AgenticProjectService {
       const page = active?.manifest.pages.find((candidate) => candidate.id === pageId);
       if (!page) throw new Error("Unknown page.");
       const filename = join(path, page.file);
-      let html = await readFile(filename, "utf8");
+      // Legacy revisions may predate builder-owned decoration. Derive the
+      // exact same deterministic IDs the preview uses before resolving this
+      // command, then promotion records them permanently in the new revision.
+      let html = injectBuilderIds(await readFile(filename, "utf8"), page.id);
       for (const command of commands) html = applyEditorCommandToHtml(html, command);
       await writeFile(filename, html);
       return await this.promoteStaging(chatId, path, baseRevision, "editor");

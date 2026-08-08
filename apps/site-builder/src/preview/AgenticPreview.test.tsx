@@ -1,0 +1,86 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgenticArtifact } from "@fe-site-builder/schema";
+import { AgenticPreview } from "./AgenticPreview";
+
+const revision: AgenticArtifact = {
+  activeRevision: 1,
+  revisions: [{
+    chatId: "chat",
+    revision: 1,
+    hash: "revision-one",
+    source: "agent",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    manifest: {
+      version: 1,
+      name: "Acme",
+      entryPageId: "home",
+      pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }],
+    },
+  }],
+};
+
+function EditorPreviewHarness({ onArtifactChange }: { onArtifactChange: (artifact: AgenticArtifact) => void }) {
+  const [artifact, setArtifact] = useState(revision);
+  return <AgenticPreview chatId="chat" artifact={artifact} editing onArtifactChange={(next) => {
+    onArtifactChange(next);
+    setArtifact(next);
+  }} />;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("AgenticPreview promotion handoff", () => {
+  it("holds the draft iframe until its promoted revision reaches the preview", async () => {
+    const view = render(<AgenticPreview chatId="chat" editing={false} />);
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-start", { detail: { chatId: "chat" } }));
+    });
+    expect(screen.getByTitle("Agentic preview: generating")).toBeInTheDocument();
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-end", {
+        detail: { chatId: "chat", promotedRevision: 1 },
+      }));
+    });
+    // The SSE stream has ended, but React has not received the versioned
+    // artifact yet. Keep the focused draft instead of showing the empty
+    // generation placeholder.
+    expect(screen.getByTitle("Agentic preview: generating")).toBeInTheDocument();
+
+    view.rerender(<AgenticPreview chatId="chat" artifact={revision} editing={false} />);
+    await waitFor(() => expect(screen.getByTitle("Agentic preview: Home")).toBeInTheDocument());
+    expect(screen.queryByTitle("Agentic preview: generating")).not.toBeInTheDocument();
+  });
+
+  it("keeps a dragged edit by advancing directly to the promoted editor revision", async () => {
+    const user = userEvent.setup();
+    const onArtifactChange = vi.fn();
+    const editedRevision = { ...revision.revisions[0], revision: 2, source: "editor" as const, hash: "revision-two" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => editedRevision,
+    }));
+    render(<EditorPreviewHarness onArtifactChange={onArtifactChange} />);
+    const frame = screen.getByTitle("Agentic preview: Home");
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "null",
+        source: (frame as HTMLIFrameElement).contentWindow,
+        data: { type: "sitebuilder:move", ids: ["second"], targetId: "first", position: "before", scrollY: 120 },
+      }));
+    });
+    await user.click(screen.getByRole("button", { name: "Save 1" }));
+
+    await waitFor(() => expect(onArtifactChange).toHaveBeenCalledWith({
+      activeRevision: 2,
+      revisions: [revision.revisions[0], editedRevision],
+    }));
+    await waitFor(() => expect(screen.getByTitle("Agentic preview: Home")).toHaveAttribute("src", expect.stringContaining("--2.localhost")));
+  });
+});

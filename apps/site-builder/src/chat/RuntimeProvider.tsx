@@ -19,9 +19,12 @@ import { useMarketingBriefStore } from "@/store/marketingBriefStore";
 import { apiClient } from "@/api/client";
 import {
   createSiteTheme,
+  isAgenticManifest,
   isBrandCapsuleMeaningful,
   mergeThemeOverrides,
   toBrandCapsule,
+  type AgenticArtifact,
+  type AgenticRevision,
 } from "@fe-site-builder/schema";
 
 const convertMessage = (message: ChatMessage): ThreadMessageLike => ({
@@ -77,6 +80,23 @@ function agenticTitleFromPrompt(input: string): string {
   const subject = /\bfor\s+(.+)/i.exec(text)?.[1] ?? text;
   const title = subject.replace(/^(?:a|an|the)\s+/i, "").replace(/[.!?].*$/, "").trim();
   return title.length > 56 ? `${title.slice(0, 53).trimEnd()}…` : title || "Untitled site";
+}
+
+function agenticRevisionFromEvent(value: unknown): AgenticRevision | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const revision = value as Record<string, unknown>;
+  if (typeof revision.chatId !== "string" || !Number.isSafeInteger(revision.revision) || (revision.revision as number) < 1
+    || !isAgenticManifest(revision.manifest) || typeof revision.hash !== "string" || typeof revision.createdAt !== "string"
+    || (revision.source !== "agent" && revision.source !== "editor" && revision.source !== "seed")) return undefined;
+  return revision as AgenticRevision;
+}
+
+function withPromotedRevision(existing: AgenticArtifact | undefined, revision: AgenticRevision): AgenticArtifact {
+  return {
+    activeRevision: revision.revision,
+    revisions: [...(existing?.revisions ?? []).filter((item) => item.revision !== revision.revision), revision]
+      .sort((left, right) => left.revision - right.revision),
+  };
 }
 
 export function RuntimeProvider({ children }: { children: ReactNode }) {
@@ -167,8 +187,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     const nextTitle = session.title === "Untitled site" ? agenticTitleFromPrompt(input) : session.title;
     if (nextTitle !== session.title) renameSession(sessionId, nextTitle);
     const assistantMessage = addMessage(sessionId, { role: "assistant", content: INITIAL_STATUS });
-    // The activity row is the loading affordance; SDK events below expand it
-    // with collapsible reasoning and tool records rather than chat bubbles.
+    // The activity row is the loading affordance; status and tool records
+    // remain inspectable there, while visible agent narration stays in the
+    // assistant's normal Markdown response.
     appendGenerationEvent(sessionId, assistantMessage.id, { type: "status", status: "running", label: "Building your site" });
     const controller = new AbortController();
     abortRef.current = controller;
@@ -178,6 +199,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     // even on an error/cancel path where apiChatId was resolved but the try
     // block never reached its normal end.
     let apiChatId: string | undefined = session.apiChatId;
+    let promotedRevision: number | undefined;
     try {
       if (!apiChatId) {
         const remote = await apiClient.createChat(nextTitle, "agentic");
@@ -220,12 +242,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           });
         }
         if (event.type === "reasoning" && typeof data.text === "string") {
-          appendGenerationEvent(sessionId, assistantMessage.id, {
-            type: "reasoning",
-            status: "complete",
-            label: agenticActivityLabel(data.text),
-            detail: data.text,
-          });
+          // Claude's visible narration is a response to the user, not an
+          // implementation detail. Keep it as regular Markdown in the agent
+          // message rather than rendering it as a BrainCircuit activity row.
+          const current = useSessionsStore.getState().sessions[sessionId]?.messages
+            .find((message) => message.id === assistantMessage.id)?.content;
+          updateMessageContent(
+            sessionId,
+            assistantMessage.id,
+            current && current !== INITIAL_STATUS ? `${current}\n\n${data.text}` : data.text,
+          );
         }
         if (event.type === "tool" && typeof data.name === "string") {
           appendGenerationEvent(sessionId, assistantMessage.id, {
@@ -241,14 +267,32 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           }
         }
         if (event.type === "agentic-revision") {
-          void apiClient.getChat(resolvedChatId).then((remote) => {
-            if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, resolvedChatId);
-          });
+          // Promotion has already atomically moved the working folder into
+          // its versioned directory before the API sends this event. Apply
+          // that complete revision immediately rather than waiting for a
+          // second HTTP round trip and briefly dropping the live draft.
+          const revision = agenticRevisionFromEvent(event.data);
+          if (revision) {
+            const existing = useSessionsStore.getState().sessions[sessionId]?.agentic;
+            setAgenticArtifact(sessionId, withPromotedRevision(existing, revision), resolvedChatId);
+            promotedRevision = revision.revision;
+          }
         }
       });
       const remote = await apiClient.getChat(resolvedChatId);
-      if (remote.agentic) setAgenticArtifact(sessionId, remote.agentic, resolvedChatId);
-      updateMessageContent(sessionId, assistantMessage.id, "Your agentic HTML site is ready to review.");
+      if (remote.agentic) {
+        setAgenticArtifact(sessionId, remote.agentic, resolvedChatId);
+        promotedRevision ??= remote.agentic.activeRevision;
+      }
+      const current = useSessionsStore.getState().sessions[sessionId]?.messages
+        .find((message) => message.id === assistantMessage.id)?.content;
+      updateMessageContent(
+        sessionId,
+        assistantMessage.id,
+        current && current !== INITIAL_STATUS
+          ? `${current}\n\nYour agentic HTML site is ready to review.`
+          : "Your agentic HTML site is ready to review.",
+      );
       finishGeneration(sessionId, assistantMessage.id, "complete", "Agentic revision ready");
     } catch (error) {
       const cancelled = error instanceof DOMException && error.name === "AbortError";
@@ -263,7 +307,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
       finishGeneration(sessionId, assistantMessage.id, "error", cancelled ? "Generation cancelled" : "Agentic generation failed");
     } finally {
-      if (apiChatId) document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-end", { detail: { chatId: apiChatId } }));
+      if (apiChatId) document.dispatchEvent(new CustomEvent("sitebuilder:agentic-generation-end", {
+        detail: { chatId: apiChatId, promotedRevision },
+      }));
       setIsRunning(false);
       abortRef.current = null;
       queueController.notifyIdle();

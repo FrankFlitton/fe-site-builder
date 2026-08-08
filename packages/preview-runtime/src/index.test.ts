@@ -86,6 +86,41 @@ describe("preview runtime", () => {
     postMessage.mockRestore();
   });
 
+  it("backfills deterministic builder IDs for legacy card content", () => {
+    document.body.innerHTML = '<article class="card"><h3>Blueberry muffin</h3><p>Fresh today</p><button>Order</button></article>';
+    const stop = installPreviewRuntime({ pageId: "menu", parentOrigin: "https://builder.test" });
+
+    const ids = [...document.querySelectorAll<HTMLElement>("article, h3, p, button")].map((node) => node.dataset.builderId);
+    expect(ids).toHaveLength(4);
+    expect(ids.every((id) => id?.startsWith("builder-"))).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    stop();
+  });
+
+  it("emits an after-title move when a card button is dropped below its title", () => {
+    document.body.innerHTML = '<div class="featured-card" data-builder-id="featured-card"><h3 data-builder-id="featured-card-title">Back to School Season is Here!</h3><p data-builder-id="featured-card-text">Announcement</p><a data-builder-id="learn-more" href="/back-to-school">Learn More</a></div>';
+    const fakeParent = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(window, "parent", { value: fakeParent, configurable: true });
+    const stop = installPreviewRuntime({ pageId: "home", parentOrigin: "https://builder.test" });
+    window.dispatchEvent(new MessageEvent("message", { source: fakeParent, data: { type: "sitebuilder:set-edit-mode", active: true } }));
+    const title = document.querySelector<HTMLElement>("[data-builder-id='featured-card-title']")!;
+    const button = document.querySelector<HTMLElement>("[data-builder-id='learn-more']")!;
+
+    button.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+    title.dispatchEvent(new Event("dragover", { bubbles: true, cancelable: true }));
+    title.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+
+    expect((fakeParent.postMessage as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith({
+      type: "sitebuilder:move",
+      ids: ["learn-more"],
+      targetId: "featured-card-title",
+      position: "after",
+      scrollY: 0,
+    }, "https://builder.test");
+    stop();
+    Object.defineProperty(window, "parent", { value: window, configurable: true });
+  });
+
   it("turns edit mode back off on the parent's command", () => {
     document.body.innerHTML = '<button data-builder-id="cta">Book now</button>';
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => undefined);

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgenticProjectService, validateStaticProject, ProjectValidationError, ClaudeAgentRunner, checkPageContent } from "./index";
+import { load } from "cheerio";
+import { AgenticProjectService, validateStaticProject, ProjectValidationError, ClaudeAgentRunner, checkPageContent, injectBuilderIds } from "./index";
 import { SiteBuilderStorage } from "@fe-site-builder/storage";
 
 const sdkMock = vi.hoisted(() => ({
@@ -36,10 +37,12 @@ describe("live staging preview", () => {
 
     await writeFile(join(path, "manifest.json"), JSON.stringify({ version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }));
     await mkdir(join(path, "pages"));
-    await writeFile(join(path, "pages/home.html"), '<main data-builder-id="hero">Hi</main>');
+    await writeFile(join(path, "pages/home.html"), "<main><h1>Hi</h1></main>");
     await service.promoteStaging("chat", path, baseRevision, "agent");
 
     expect(service.currentStagingDirectory("chat")).toBeUndefined();
+    await expect(readFile(join(service.revisionDirectory("chat", 1), "pages/home.html"), "utf8"))
+      .resolves.toMatch(/data-builder-id="builder-/);
     storage.close();
   });
 
@@ -88,6 +91,35 @@ describe("flow-layout editing", () => {
     expect(result.indexOf("Three")).toBeLessThan(result.indexOf("Four"));
     expect(result.indexOf("Four")).toBeLessThan(result.indexOf("One"));
     expect(result.indexOf("One")).toBeLessThan(result.indexOf("Two"));
+    storage.close();
+  });
+
+  it("accepts a content column with direct builder children as a dropzone", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-implicit-dropzone-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": '<!doctype html><html><body><section data-builder-id="hero"><div data-builder-id="hero-content"><h1 data-builder-id="title">Hello</h1><p data-builder-id="copy">Welcome</p></div><button data-builder-id="cta">Order</button></section></body></html>',
+    });
+    await service.applyEditorCommand("chat", 1, "home", { type: "move", ids: ["cta"], targetId: "hero-content", position: "inside" });
+    const result = await readFile(join(service.revisionDirectory("chat", 2), "pages/home.html"), "utf8");
+    expect(result).toMatch(/<div data-builder-id="hero-content">[\s\S]*<button data-builder-id="cta">Order<\/button>[\s\S]*<\/div>/);
+    storage.close();
+  });
+
+  it("persists a card button directly below its title", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentic-card-reorder-"));
+    const storage = new SiteBuilderStorage();
+    storage.createChat({ id: "chat", title: "Acme" });
+    const service = new AgenticProjectService(root, storage);
+    await service.seed("chat", { version: 1, name: "Acme", entryPageId: "home", pages: [{ id: "home", path: "/", title: "Home", file: "pages/home.html" }] }, {
+      "pages/home.html": '<!doctype html><html><body><div class="featured-card" data-builder-id="featured-card"><h3 data-builder-id="featured-card-title">Back to School Season is Here!</h3><p data-builder-id="featured-card-text">Announcement</p><a data-builder-id="learn-more" href="/back-to-school">Learn More</a></div></body></html>',
+    });
+    await service.applyEditorCommand("chat", 1, "home", { type: "move", ids: ["learn-more"], targetId: "featured-card-title", position: "after" });
+    const result = await readFile(join(service.revisionDirectory("chat", 2), "pages/home.html"), "utf8");
+    expect(result.indexOf("featured-card-title")).toBeLessThan(result.indexOf("learn-more"));
+    expect(result.indexOf("learn-more")).toBeLessThan(result.indexOf("featured-card-text"));
     storage.close();
   });
 
@@ -231,6 +263,7 @@ describe("ClaudeAgentRunner session continuity", () => {
     ]);
     expect(options.skills).toEqual(["frontend-design:frontend-design", "site-validator:site-validator"]);
     expect(options.disallowedTools).toEqual(expect.arrayContaining(["Bash", "WebFetch", "WebSearch"]));
+    expect(options.maxTurns).toBe(30);
   });
 
   it("exposes the validator tool even without a Pexels key configured", async () => {
@@ -263,14 +296,17 @@ describe("checkPageContent", () => {
     });
   });
 
-  it("rejects a page missing a data-builder-id", () => {
-    expect(checkPageContent("<main><p>No ids here</p></main>")).toEqual({
-      ok: false,
-      reason: expect.stringContaining("data-builder-id"),
-    });
+  it("accepts ordinary clean HTML without builder metadata", () => {
+    expect(checkPageContent("<main><p>No ids here</p></main>")).toEqual({ ok: true });
   });
 
-  it("accepts a clean page with a data-builder-id", () => {
-    expect(checkPageContent('<main data-builder-id="hero"><p>Hello</p></main>')).toEqual({ ok: true });
+  it("injects opaque builder IDs while preserving valid existing IDs", () => {
+    const decorated = injectBuilderIds('<main data-builder-id="hero"><h1>Hello</h1><p data-builder-id="hero">Duplicate</p></main>');
+    const $ = load(decorated, { xmlMode: false });
+    const ids = $("[data-builder-id]").map((_index, element) => $(element).attr("data-builder-id")).get();
+    expect(ids).toContain("hero");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect($("h1").attr("data-builder-id")).toMatch(/^builder-/);
+    expect($("p").attr("data-builder-id")).toMatch(/^builder-/);
   });
 });

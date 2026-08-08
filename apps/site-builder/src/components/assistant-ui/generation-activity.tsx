@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  BrainCircuitIcon,
   CheckIcon,
   ChevronDownIcon,
   PaletteIcon,
@@ -26,7 +25,6 @@ function EventIcon({ type }: Pick<GenerationEvent, "type">) {
   if (type === "section") return <PanelsTopLeftIcon className="size-3.5" />;
   if (type === "theme") return <PaletteIcon className="size-3.5" />;
   if (type === "brand") return <TagIcon className="size-3.5" />;
-  if (type === "reasoning") return <BrainCircuitIcon className="size-3.5" />;
   if (type === "tool") return <WrenchIcon className="size-3.5" />;
   // Agent lifecycle/orchestration steps (e.g. "Claude is planning the
   // site") — a distinct glyph from the wrench used for an actual tool
@@ -38,11 +36,15 @@ function EventIcon({ type }: Pick<GenerationEvent, "type">) {
 
 /** Tool-fallback-style blocks for the validated work streamed into the preview. */
 export function GenerationActivity({ events }: { events?: GenerationEvent[] }) {
-  if (!events?.length) return null;
+  // Earlier agentic turns persisted narration as activity. Render those
+  // histories without the old BrainCircuit tool-style card too; new turns
+  // keep narration directly in the assistant Markdown message.
+  const visibleEvents = events?.filter((event) => event.type !== "reasoning");
+  if (!visibleEvents?.length) return null;
 
   return (
     <div data-slot="generation-activity" className="mb-2 flex w-full flex-col text-left">
-      {events.map((event) => (
+      {visibleEvents.map((event) => (
         <Collapsible key={event.id} defaultOpen={event.status === "running"} className="w-full">
           <CollapsibleTrigger
             data-slot="generation-activity-trigger"

@@ -19,7 +19,7 @@ function previewUrl(chatId: string, revision: number | "draft", pageId?: string)
   return `${previewOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${pageId ? encodeURIComponent(pageId) : ""}`;
 }
 
-type DraftEventDetail = { chatId: string };
+type DraftEventDetail = { chatId: string; promotedRevision?: number };
 
 function readImageAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -40,6 +40,14 @@ function nodeLabel(item: SelectionItem): string {
   return item.label || item.tagName;
 }
 
+function withEditorRevision(existing: AgenticArtifact | undefined, revision: AgenticArtifact["revisions"][number]): AgenticArtifact {
+  return {
+    activeRevision: revision.revision,
+    revisions: [...(existing?.revisions ?? []).filter((item) => item.revision !== revision.revision), revision]
+      .sort((left, right) => left.revision - right.revision),
+  };
+}
+
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
 export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: Props) {
   const container = useRef<HTMLDivElement>(null);
@@ -58,12 +66,23 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
   // CustomEvents dispatched by RuntimeProvider as the run progresses.
   const [draftActive, setDraftActive] = useState(false);
   const [draftReloadKey, setDraftReloadKey] = useState(0);
+  // At stream completion the staging directory has been atomically moved to
+  // a versioned revision. Keep the draft iframe mounted until that revision
+  // arrives in React state, so the panel never falls through to its empty
+  // placeholder during the handoff.
+  const [awaitingPromotedRevision, setAwaitingPromotedRevision] = useState<number>();
+  // Manual editor commands create the same kind of atomic revision as an
+  // agent run. Keep an explicit handoff marker because the general
+  // "follow latest" behavior deliberately avoids pulling a viewer away from
+  // an older revision, whereas a successful save must advance this editor.
+  const [awaitingEditorRevision, setAwaitingEditorRevision] = useState<number>();
   useEffect(() => {
     const isThisChat = (detail: unknown): detail is DraftEventDetail =>
       typeof detail === "object" && detail !== null && "chatId" in detail && (detail as DraftEventDetail).chatId === chatId;
     const onStart = (event: Event) => {
       if (!isThisChat((event as CustomEvent).detail)) return;
       setDraftActive(true);
+      setAwaitingPromotedRevision(undefined);
       setDraftReloadKey((value) => value + 1);
     };
     const onUpdate = (event: Event) => {
@@ -72,7 +91,12 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
     };
     const onEnd = (event: Event) => {
       if (!isThisChat((event as CustomEvent).detail)) return;
-      setDraftActive(false);
+      const detail = (event as CustomEvent<DraftEventDetail>).detail;
+      if (Number.isSafeInteger(detail.promotedRevision) && detail.promotedRevision! > 0) {
+        setAwaitingPromotedRevision(detail.promotedRevision);
+      } else {
+        setDraftActive(false);
+      }
     };
     document.addEventListener("sitebuilder:agentic-generation-start", onStart);
     document.addEventListener("sitebuilder:agentic-draft-update", onUpdate);
@@ -83,6 +107,22 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
       document.removeEventListener("sitebuilder:agentic-generation-end", onEnd);
     };
   }, [chatId]);
+  useEffect(() => {
+    if (!awaitingPromotedRevision) return;
+    const promoted = artifact?.revisions.find((item) => item.revision === awaitingPromotedRevision);
+    if (!promoted) return;
+    // A completed generation should advance from its focused draft to the
+    // new version, including the entry page when this is the first revision.
+    setViewedRevision(promoted.revision);
+    setPageId(promoted.manifest.entryPageId);
+    setDraftActive(false);
+    setAwaitingPromotedRevision(undefined);
+  }, [artifact, awaitingPromotedRevision]);
+  useEffect(() => {
+    if (!awaitingEditorRevision || !artifact?.revisions.some((item) => item.revision === awaitingEditorRevision)) return;
+    setViewedRevision(awaitingEditorRevision);
+    setAwaitingEditorRevision(undefined);
+  }, [artifact, awaitingEditorRevision]);
   // Once a new revision is promoted, follow it into view — but only for a
   // viewer who was already on the latest one. Someone deliberately browsing
   // an older revision shouldn't get yanked away mid-review.
@@ -129,9 +169,14 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
     if (!chatId || !revision || !page || !pendingCommands.length || !isLatest) return;
     setIsSaving(true); setEditorError(undefined);
     try {
-      await apiClient.commands(chatId, revision, page.id, pendingCommands);
-      const remote = await apiClient.getChat(chatId);
-      if (remote.agentic) onArtifactChange?.(remote.agentic);
+      const promoted = await apiClient.commands(chatId, revision, page.id, pendingCommands);
+      // The command response arrives only after the server has validated and
+      // atomically promoted its staging directory. It is the definitive new
+      // revision; do not make a second fetch part of saving, because a
+      // refresh race/failure used to reload the old iframe and visually undo
+      // an otherwise persisted drag.
+      onArtifactChange?.(withEditorRevision(artifact, promoted));
+      setAwaitingEditorRevision(promoted.revision);
       setPendingCommands([]);
       setSelection([]);
       setSelectionItems([]);
