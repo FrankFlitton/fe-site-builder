@@ -126,6 +126,8 @@ describe("App", () => {
     }));
     const user = userEvent.setup();
     render(<App />);
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "GPT-OSS 120B (Ollama Cloud)" }));
     await user.click(screen.getByRole("button", { name: "Start a Launch campaign brief" }));
     await user.click(screen.getByRole("button", { name: "Send message" }));
 
@@ -169,7 +171,8 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Generation path" }), "agentic");
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Claude Haiku" }));
     await user.type(screen.getByRole("textbox", { name: "Message input" }), "Build a bakery site");
     await user.click(screen.getByRole("button", { name: "Send message" }));
 
@@ -201,6 +204,8 @@ describe("App", () => {
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     render(<App />);
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "GPT-OSS 120B (Ollama Cloud)" }));
 
     await user.type(screen.getByRole("textbox", { name: "Message input" }), "Build a hero");
     await user.click(screen.getByRole("button", { name: "Send message" }));
@@ -231,6 +236,8 @@ describe("App", () => {
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     render(<App />);
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "GPT-OSS 120B (Ollama Cloud)" }));
 
     await user.type(screen.getByRole("textbox", { name: "Message input" }), "Build the original hero");
     await user.click(screen.getByRole("button", { name: "Send message" }));

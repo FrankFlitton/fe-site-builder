@@ -109,6 +109,7 @@ function createSessionRecord(title: string): Session {
     updatedAt: now,
     messages: [],
     site: createEmptySite(),
+    generationMode: "agentic",
   };
 }
 

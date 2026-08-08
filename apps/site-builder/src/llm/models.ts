@@ -17,3 +17,13 @@ export const MODEL_OPTIONS: ModelOption[] = [
 ];
 
 export const DEFAULT_MODEL_ID: string = MODEL_OPTIONS[0]!.id;
+
+/**
+ * The agentic HTML path has no per-request model choice — it always runs
+ * through the server's fixed CLAUDE_AGENT_MODEL (see AGENTS.md). This entry
+ * exists only so the merged model/mode selector can show it as a group
+ * alongside the structured models; selecting it just switches generationMode.
+ */
+export const AGENT_MODEL_OPTIONS: ModelOption[] = [
+  { id: "claude-haiku", provider: "anthropic", label: "Claude Haiku" },
+];

@@ -1,7 +1,6 @@
 import { Link, useNavigate } from "react-router";
 import { useSessionsStore } from "@/store/sessions";
 import { Button } from "@/components/ui/button";
-import { ModelSelector } from "@/components/ModelSelector";
 import { cn } from "@/lib/utils";
 
 export function SessionSidebar() {
@@ -57,7 +56,6 @@ export function SessionSidebar() {
       <Button size="sm" variant="outline" asChild>
         <Link to="/brand">Brand identity</Link>
       </Button>
-      <ModelSelector />
     </aside>
   );
 }

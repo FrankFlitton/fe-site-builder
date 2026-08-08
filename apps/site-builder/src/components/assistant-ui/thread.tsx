@@ -16,6 +16,7 @@ import {
 } from "@/components/assistant-ui/reasoning";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import { GenerationActivity } from "@/components/assistant-ui/generation-activity";
+import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import {
   ToolGroupContent,
   ToolGroupRoot,
@@ -29,6 +30,7 @@ import { useSessionsStore } from "@/store/sessions";
 import { useBrandStore } from "@/store/brandStore";
 import { useMarketingBriefStore, type CampaignBrief, type CampaignType } from "@/store/marketingBriefStore";
 import { useModelStore } from "@/store/modelStore";
+import { AGENT_MODEL_OPTIONS, MODEL_OPTIONS } from "@/llm/models";
 import { ONBOARDING_STEPS } from "@/chat/onboarding";
 import { cleanupOnboardingAnswer } from "@/llm/client";
 import { sectionLabel } from "@/editor/selection";
@@ -427,6 +429,15 @@ const Composer: FC = () => {
   const setBrief = useMarketingBriefStore((state) => state.setBrief);
   const setGenerationMode = useSessionsStore((state) => state.setGenerationMode);
   const generationMode = activeSession?.generationMode ?? "structured";
+  const selectedModelId = useModelStore((state) => state.selectedModelId);
+  const setSelectedModelId = useModelStore((state) => state.setSelectedModelId);
+  const modelId = generationMode === "agentic" ? AGENT_MODEL_OPTIONS[0]!.id : selectedModelId;
+  const handleModelChange = (id: string) => {
+    if (!activeSession) return;
+    const isAgentOption = AGENT_MODEL_OPTIONS.some((option) => option.id === id);
+    setGenerationMode(activeSession.id, isAgentOption ? "agentic" : "structured");
+    if (!isAgentOption) setSelectedModelId(id);
+  };
   const aui = useAui();
 
   return (
@@ -471,8 +482,8 @@ const Composer: FC = () => {
           />
           <ComposerAction
             briefActive={Boolean(brief)}
-            generationMode={generationMode}
-            onGenerationModeChange={(mode) => activeSession && setGenerationMode(activeSession.id, mode)}
+            modelId={modelId}
+            onModelChange={handleModelChange}
           />
         </div>
       </ComposerPrimitive.AttachmentDropzone>
@@ -623,9 +634,9 @@ const AgenticReferenceFocus: FC = () => {
 
 const ComposerAction: FC<{
   briefActive?: boolean;
-  generationMode: "structured" | "agentic";
-  onGenerationModeChange: (mode: "structured" | "agentic") => void;
-}> = ({ briefActive = false, generationMode, onGenerationModeChange }) => {
+  modelId: string;
+  onModelChange: (id: string) => void;
+}> = ({ briefActive = false, modelId, onModelChange }) => {
   const aui = useAui();
   const canSend = useAuiState((s) => s.composer.canSend);
   const isRunning = useAuiState((s) => s.thread.isRunning);
@@ -634,18 +645,14 @@ const ComposerAction: FC<{
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
       <div className="flex items-center gap-1.5">
         {!briefActive && <ComposerAddAttachment />}
-        <label className="text-xs text-muted-foreground">
-          <span className="sr-only">Generation path</span>
-          <select
-            aria-label="Generation path"
-            value={generationMode}
-            onChange={(event) => onGenerationModeChange(event.target.value as "structured" | "agentic")}
-            className="h-7 max-w-36 rounded-full border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <option value="structured">Structured</option>
-            <option value="agentic">HTML agent</option>
-          </select>
-        </label>
+        <ModelSelector
+          value={modelId}
+          onValueChange={onModelChange}
+          groups={[
+            { heading: "Structured", options: MODEL_OPTIONS },
+            { heading: "HTML Agent", options: AGENT_MODEL_OPTIONS },
+          ]}
+        />
       </div>
       <div className="flex items-center gap-1.5">
         {!briefActive && <AuiIf condition={(s) => s.thread.capabilities.dictation}>
