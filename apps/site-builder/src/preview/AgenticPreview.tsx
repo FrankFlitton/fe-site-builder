@@ -138,9 +138,8 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
     if (!chatId || !revision || !page) return undefined;
     return `${previewUrl(chatId, revision, page.id)}?reload=${reloadKey}`;
   }, [chatId, page, reloadKey, revision]);
-  // Metadata makes the contextual toolbar richly labelled and anchors it to
-  // the clicked element. Keep a useful fallback for older cached previews
-  // that only emit IDs, rather than making selection look like it did nothing.
+  // Metadata determines the available controls and anchors the toolbar to
+  // the clicked element. Keep a useful fallback for older cached previews.
   const primaryItem: SelectionItem | undefined = selectionItems[0] ?? (selection[0]
     ? { id: selection[0], label: "Selected element", tagName: "element", textEditable: false }
     : undefined);
@@ -326,13 +325,9 @@ export function AgenticPreview({ chatId, artifact, editing, onArtifactChange }: 
     {selection.length > 0 && toolbarPosition && <div
       role="toolbar"
       aria-label="Edit selected elements"
-      className="absolute z-20 flex max-w-[min(44rem,calc(100%-1rem))] flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-lg"
+      className="absolute z-20 flex w-fit max-w-[min(42rem,calc(100%_-_1rem))] flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-lg"
       style={toolbarPosition}
     >
-      <span className="max-w-48 truncate rounded-md bg-muted px-2 py-1 text-xs font-medium text-foreground" title={selectionItems.map((item) => `${item.id}: ${nodeLabel(item)}`).join("\n")}>
-        {nodeLabel(primaryItem!)} <span className="font-normal text-muted-foreground">#{primaryItem!.id}</span>{selection.length > 1 && <span className="font-normal text-muted-foreground"> +{selection.length - 1}</span>}
-      </span>
-      <span className="px-1 text-[11px] text-muted-foreground">↕ Drag to reorder{pendingCommands.length ? ` · ${pendingCommands.length} unsaved` : ""}</span>
       {selectionIsTextEditable && <>
         <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={isSaving || !isLatest} onClick={() => postToPreview({ type: "sitebuilder:begin-edit", id: primaryItem!.id })}>
           <Type className="size-3" /> Edit

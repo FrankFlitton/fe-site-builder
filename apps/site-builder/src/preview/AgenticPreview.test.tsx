@@ -33,6 +33,35 @@ function EditorPreviewHarness({ onArtifactChange }: { onArtifactChange: (artifac
 afterEach(() => vi.unstubAllGlobals());
 
 describe("AgenticPreview promotion handoff", () => {
+  it("keeps the selected-element toolbar focused on editing controls", () => {
+    render(<AgenticPreview chatId="chat" artifact={revision} editing />);
+    const frame = screen.getByTitle("Agentic preview: Home");
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "null",
+        source: (frame as HTMLIFrameElement).contentWindow,
+        data: {
+          type: "sitebuilder:select",
+          ids: ["featured-card-text"],
+          items: [{
+            id: "featured-card-text",
+            label: "As families prepare for the new school year",
+            tagName: "p",
+            textEditable: true,
+          }],
+        },
+      }));
+    });
+
+    const toolbar = screen.getByRole("toolbar", { name: "Edit selected elements" });
+    expect(toolbar).toHaveClass("w-fit");
+    expect(toolbar).not.toHaveTextContent("#featured-card-text");
+    expect(toolbar).not.toHaveTextContent("Drag to reorder");
+    expect(toolbar).not.toHaveTextContent("unsaved");
+    expect(screen.getByRole("button", { name: /edit/i })).toBeInTheDocument();
+  });
+
   it("holds the draft iframe until its promoted revision reaches the preview", async () => {
     const view = render(<AgenticPreview chatId="chat" editing={false} />);
 
