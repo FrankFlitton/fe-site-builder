@@ -24,6 +24,7 @@ export const apiClient = {
   listChats: () => request<RemoteChatSummary[]>("/api/chats"),
   createChat: (title: string, mode: GenerationMode) => request<{ id: string }>("/api/chats", { method: "POST", body: JSON.stringify({ title, mode }) }),
   renameChat: (id: string, title: string) => request<void>(`/api/chats/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({ title }) }),
+  getBusinessContext: () => request<BrandProfile>("/api/business-context"),
   saveBusinessContext: (profile: BrandProfile) => request<void>("/api/business-context", { method: "PUT", body: JSON.stringify(profile) }),
   getChat: (id: string) => request<{ agentic?: AgenticArtifact }>(`/api/chats/${encodeURIComponent(id)}`),
   command: (id: string, expectedRevision: number, pageId: string, command: EditorCommand) => request<AgenticRevision>(`/api/chats/${encodeURIComponent(id)}/agentic/commands`, { method: "POST", body: JSON.stringify({ expectedRevision, pageId, command }) }),

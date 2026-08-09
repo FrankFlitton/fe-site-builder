@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { BrandProfile, OnboardingStatus } from "@fe-site-builder/schema";
+import { isBrandCapsuleMeaningful, toBrandCapsule, type BrandProfile, type OnboardingStatus } from "@fe-site-builder/schema";
 import type { OnboardingField } from "@/llm/client";
 
 export interface OnboardingState {
@@ -45,6 +45,15 @@ interface BrandState {
   deferOnboarding: () => void;
   finishOnboarding: () => void;
   restartOnboarding: () => void;
+  /**
+   * Adopts the server's canonical business context (SQLite, via apps/api) —
+   * e.g. seeded directly against the API, or approved in a different
+   * browser — but only when this browser doesn't already have a profile of
+   * its own. Never overwrites local data, including a partially-filled
+   * in-progress onboarding draft: unlike chat sessions, there is exactly one
+   * profile, so "hydrate" here means "adopt if we have nothing," not merge.
+   */
+  hydrateFromServer: (profile: BrandProfile) => void;
 }
 
 function setIfMissing<K extends keyof BrandProfile>(
@@ -174,6 +183,18 @@ export const useBrandStore = create<BrandState>()(
       },
 
       restartOnboarding: () => set({ onboarding: { ...INITIAL_ONBOARDING, status: "in_progress" } }),
+
+      hydrateFromServer: (profile) => {
+        set((state) => {
+          const hasLocalProfile = isBrandCapsuleMeaningful(toBrandCapsule(state.profile));
+          const hasRemoteProfile = isBrandCapsuleMeaningful(toBrandCapsule(profile));
+          if (hasLocalProfile || !hasRemoteProfile) return state;
+          return {
+            profile,
+            onboarding: { ...state.onboarding, status: "complete", stage: "approval", deferred: false },
+          };
+        });
+      },
     }),
     {
       name: "fe-site-builder.brand",

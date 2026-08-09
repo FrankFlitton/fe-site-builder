@@ -94,6 +94,28 @@ describe("useBrandStore", () => {
     expect(useBrandStore.getState().onboarding.inferredFields ?? []).not.toContain("voice");
   });
 
+  it("adopts the server's business profile when this browser has none of its own", () => {
+    useBrandStore.getState().hydrateFromServer({ name: "Gild Beauty Studio", industry: "Hair and beauty salon" });
+
+    expect(useBrandStore.getState().profile).toMatchObject({ name: "Gild Beauty Studio", industry: "Hair and beauty salon" });
+    expect(useBrandStore.getState().onboarding.status).toBe("complete");
+  });
+
+  it("does not overwrite a profile this browser already has, even a partial in-progress one", () => {
+    useBrandStore.getState().setField("name", "Local Draft Co");
+
+    useBrandStore.getState().hydrateFromServer({ name: "Server Business", industry: "Server industry" });
+
+    expect(useBrandStore.getState().profile).toEqual({ name: "Local Draft Co" });
+  });
+
+  it("ignores an empty server profile", () => {
+    useBrandStore.getState().hydrateFromServer({});
+
+    expect(useBrandStore.getState().profile).toEqual({});
+    expect(useBrandStore.getState().onboarding.status).toBe("not_started");
+  });
+
   it("migrates the v1 profile while retaining the storage key", async () => {
     useBrandStore.setState({ profile: {}, onboarding: { status: "complete", currentStep: 9 } });
     localStorage.setItem("fe-site-builder.brand", JSON.stringify({

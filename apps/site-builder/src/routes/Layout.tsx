@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Outlet } from "react-router";
 import { apiClient } from "@/api/client";
+import { useBrandStore } from "@/store/brandStore";
 import { useSessionsStore } from "@/store/sessions";
 import { SessionSidebar } from "@/components/SessionSidebar";
 
@@ -24,6 +25,15 @@ export function Layout() {
     // leave local state as it was rather than block the app.
     void apiClient.listChats()
       .then((chats) => useSessionsStore.getState().hydrateFromServer(chats))
+      .catch(() => { /* offline/unavailable API: fall back to local state only */ });
+  }, []);
+
+  useEffect(() => {
+    // Same idea as chat hydration above, for the single canonical business
+    // profile: adopt the server's copy when this browser has none of its
+    // own, so a profile set up (or seeded) elsewhere shows up here too.
+    void apiClient.getBusinessContext()
+      .then((profile) => useBrandStore.getState().hydrateFromServer(profile))
       .catch(() => { /* offline/unavailable API: fall back to local state only */ });
   }, []);
 
