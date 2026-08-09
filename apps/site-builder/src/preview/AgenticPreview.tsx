@@ -17,6 +17,7 @@ import { DotWaveIllustration } from "@/components/DotWaveIllustration";
 import { PreviewModeControls } from "@/components/PreviewModeControls";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/api/client";
+import { debounce } from "@/lib/debounce";
 import { resizeImageToDataUrl } from "@/lib/image";
 import { useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { useAgenticDraftStore } from "@/store/agenticDraftStore";
@@ -202,6 +203,16 @@ export function AgenticPreview({
     setEditorError(undefined);
     setPendingCommands((commands) => [...commands, command]);
   };
+  // `<input type="color">`'s onChange (really the native "input" event) fires
+  // continuously while the picker is dragged — staging a command per tick
+  // would flood pendingCommands with near-duplicate "set-style" entries and
+  // inflate the Save count absurdly. Debounce just the staging; postToPreview
+  // below stays immediate so the preview itself still tracks the drag live.
+  const stageCommandRef = useRef(stageCommand);
+  stageCommandRef.current = stageCommand;
+  const debouncedStageStyle = useRef(
+    debounce((command: EditorCommand, restoreScrollY: number) => stageCommandRef.current(command, restoreScrollY), 66),
+  ).current;
   const saveDraft = async () => {
     if (!chatId || !revision || !page || !pendingCommands.length || !isLatest)
       return;
@@ -539,7 +550,7 @@ export function AgenticPreview({
         <div
           role="toolbar"
           aria-label="Edit selected elements"
-          className="absolute z-20 flex w-fit max-w-[min(42rem,calc(100%_-_1rem))] flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-lg"
+          className="absolute z-20 flex w-fit max-w-[min(42rem,calc(100%_-_1rem))] flex-nowrap items-center gap-1 overflow-x-auto rounded-lg border border-border bg-background p-1 shadow-lg"
           style={toolbarPosition}
         >
           {selectionIsTextEditable && (
@@ -612,12 +623,12 @@ export function AgenticPreview({
                   property: "color",
                   value: event.target.value,
                 });
-                stageCommand({
+                debouncedStageStyle({
                   type: "set-style",
                   ids: selection,
                   property: "color",
                   value: event.target.value,
-                });
+                }, scrollY.current);
               }}
               className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
             />
@@ -639,12 +650,12 @@ export function AgenticPreview({
                   property: "background-color",
                   value: event.target.value,
                 });
-                stageCommand({
+                debouncedStageStyle({
                   type: "set-style",
                   ids: selection,
                   property: "background-color",
                   value: event.target.value,
-                });
+                }, scrollY.current);
               }}
               className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
             />
