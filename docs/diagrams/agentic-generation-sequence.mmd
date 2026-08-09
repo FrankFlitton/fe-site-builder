@@ -1,0 +1,67 @@
+sequenceDiagram
+    autonumber
+    actor User as 🧑 User
+    participant Editor as ⚛️ Editor (RuntimeProvider)
+    participant API as ⚙️ apps/api (agentic.ts)
+    participant Projects as ⚙️ AgenticProjectService
+    participant Runner as ⚙️ ClaudeAgentRunner
+    participant SDK as ☁️ Claude Agent SDK (query)
+    participant Storage as 🗄️ Storage (SQLite)
+    participant Draft as 📦 agenticDraftStore (client)
+    participant Preview as ⚛️ AgenticPreview (iframe)
+
+    Note over User,Preview: Legend — 🧑 human actor, ⚛️ React component, ⚙️ service/logic, ☁️ cloud/external API, 🗄️ database, 📦 client-side store
+
+    User->>Editor: types a prompt, clicks generate
+    Editor->>API: POST /api/chats (createChat)
+    API-->>Editor: chat id
+    Editor->>API: PUT /api/business-context (saveBusinessContext)
+    Editor->>API: POST /api/chats/:id/generate (opens SSE)
+    activate API
+    API->>Projects: createStaging(chatId, expectedRevision)
+    Projects-->>API: staging path, baseRevision
+    API->>Storage: getBusinessContext()
+    Storage-->>API: BrandProfile
+
+    loop Validation retry — up to N attempts, same Claude session (resume)
+        API->>Runner: run({prompt, projectDir: staging, businessContext, signal})
+        activate Runner
+        Runner->>SDK: query({prompt, options: {resume?}})
+        activate SDK
+        loop streamed turn events
+            SDK-->>Runner: assistant / tool_use / result events
+            Runner-->>API: yield AgentRunEvent (status | reasoning | tool)
+            API-->>Editor: SSE frame (event: status/reasoning/tool)
+            Editor->>Editor: append activity, update message content
+            Editor->>Draft: startDraft(chatId) [first event] / bumpDraft(chatId) [on Write/Edit tool]
+            Draft-->>Preview: draft iframe refetches live off staging disk
+        end
+        deactivate SDK
+        deactivate Runner
+        API->>Projects: promoteStaging(chatId, staging, baseRevision, "agent")
+        alt validation fails and attempts remain
+            Projects--xAPI: throws ProjectValidationError
+            API-->>Editor: SSE status "That didn't pass validation — fixing it…"
+            API->>API: prompt = validator feedback, loop retries
+        else validated
+            Projects->>Projects: injectBuilderIds, diffChangedElements
+            Projects->>Storage: promoteRevision(record, expectedRevision)
+            alt stale write
+                Storage--xProjects: RevisionConflictError
+            else accepted
+                Storage-->>Projects: ok
+            end
+            Projects-->>API: AgenticRevision
+        end
+    end
+
+    API-->>Editor: SSE "agentic-revision" event
+    deactivate API
+    Editor->>Editor: merge revision into state, flip AgenticPreview draft→promoted iframe
+    Editor->>API: GET /api/chats/:id (reconcile)
+    API-->>Editor: chat record (incl. agentic artifact)
+
+    Note over Editor,API: Abort/disconnect path — client cancels or navigates away
+    Editor--xAPI: connection closes (AbortController.abort())
+    API->>Projects: discardStaging(chatId, staging)
+    API-->>Editor: SSE "error" event (best-effort — socket may already be gone)

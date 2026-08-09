@@ -1,0 +1,45 @@
+flowchart LR
+    User(("🧑 User"))
+
+    subgraph Browser["apps/site-builder (browser)"]
+        Editor["⚛️ Editor<br/>RuntimeProvider.tsx · assistant-ui thread · Builder.tsx"]
+        State["📦 State<br/>Zustand: sessions.ts · brandStore.ts · agenticDraftStore.ts …"]
+        BizClient["📦 Business Context — client mirror<br/>brandStore.ts"]
+        PreviewStructured["⚛️ Editor Preview — structured<br/>ShadowRoot.tsx / SiteRenderer.tsx<br/>(same document)"]
+        PreviewAgentic["⚛️ Editor Preview — agentic<br/>AgenticPreview.tsx<br/>(iframe host)"]
+    end
+
+    subgraph PreviewHostProc["apps/preview-host (server)"]
+        PreviewRuntime[["🧩 preview-runtime<br/>packages/preview-runtime<br/>agent-injected, runs inside the iframe"]]
+    end
+
+    subgraph ApiProc["apps/api (server)"]
+        Routes["⚙️ apps/api routes<br/>chats.ts · businessContext.ts · agentic.ts"]
+        AgentSurface["⚙️ Agent Surface<br/>packages/agentic-engine:<br/>claudeAgentRunner.ts · systemPrompt.ts ·<br/>agenticProjectService.ts · editorCommands.ts"]
+        BizServer["⚙️ Business Context — canonical<br/>storage.business_context table"]
+        FileStore[["🪣 Revisioned Project Files<br/>chat-projects/{chatId}/revisions/{n}<br/>on-disk HTML/CSS + manifest.json"]]
+        DB[("🗄️ Database — SQLite<br/>packages/storage — SiteBuilderStorage:<br/>chats · agentic_revisions · business_context")]
+    end
+
+    ClaudeSDK(["☁️ Claude Agent SDK<br/>(Anthropic API)"])
+
+    %% === Main generation procedure (numbered, thick) ===
+    User ==>|"① types prompt / clicks send"| Editor
+    Editor ==>|"② POST /api/chats · POST generate (opens SSE)"| Routes
+    Routes ==>|"③ in-process call"| AgentSurface
+    AgentSurface ==>|"④ query() — generate / edit HTML"| ClaudeSDK
+    AgentSurface ==>|"⑤ promoteStaging() — atomic rename"| FileStore
+    AgentSurface ==>|"⑥ promoteRevision() — optimistic concurrency"| DB
+    FileStore ==>|"⑦ servePreview (apps/api) + preview-host proxy"| PreviewAgentic
+
+    %% === Side effects / supporting reads / alternate paths (dashed) ===
+    Editor -.->|"direct Zustand read/write"| State
+    State -.->|"reads state to render"| PreviewStructured
+    State -.->|"reads state to render (live draft)"| PreviewAgentic
+    Editor -.->|"edits"| BizClient
+    BizClient -.->|"HTTP PUT /api/business-context<br/>(prerequisite, before ②)"| Routes
+    AgentSurface -.->|"storage.getBusinessContext()<br/>(read fresh, not the SSE prompt)"| BizServer
+    BizServer -.->|"same SQLite database"| DB
+    PreviewAgentic <-.->|"postMessage"| PreviewRuntime
+    PreviewAgentic -.->|"manual edit → POST commands (alt path)"| Routes
+    Routes -.->|"editorCommands.ts (alt path)"| AgentSurface

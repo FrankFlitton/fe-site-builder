@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    actor User as 🧑 User
+    participant Editor as ⚛️ Editor (RuntimeProvider.runPrompt)
+    participant RunGen as ⚙️ runGeneration.ts
+    participant Client as ⚙️ llm/client.ts (streamChat)
+    participant Proxy as ⚙️ Vite dev-server ollama-proxy.ts (/api/chat)
+    participant Ollama as ☁️ Ollama Cloud (chat stream)
+    participant Parser as ⚙️ parseSectionStream.ts
+    participant State as 📦 Zustand site state
+    participant Preview as ⚛️ ShadowRoot / SiteRenderer
+
+    Note over User,Preview: Legend — 🧑 human actor, ⚛️ React component, ⚙️ service/logic, ☁️ cloud/external API, 📦 client-side store
+
+    User->>Editor: types a prompt, clicks send
+    Editor->>RunGen: runGeneration(signal, deps) — prompt built by runPrompt
+    activate RunGen
+    loop Attempt 1..maxAttempts (each attempt reseeds from the live page)
+        RunGen->>RunGen: sections = [...getCurrentSections()]
+        RunGen->>Client: streamChat(modelId, messages, signal)
+        activate Client
+        Client->>Proxy: POST /api/chat (same-origin)
+        activate Proxy
+        Proxy->>Ollama: chat stream request - OLLAMA_CLOUD_KEY held server-side, optional Pexels enrichment
+        activate Ollama
+        loop NDJSON stream
+            Ollama-->>Proxy: NDJSON line {message:{content|thinking}}
+            Proxy-->>Client: re-streamed NDJSON line
+            Client->>Client: readDelimitedFrames / chunksFromStreamLine
+            Client-->>RunGen: yield {type: content|reasoning, text}
+            RunGen->>Parser: extractNextStreamItem(buffer) — incremental, peels off only complete JSON objects
+            Parser-->>RunGen: item (validated via isStreamItem) + remaining buffer
+            alt item.type == section
+                RunGen->>State: applySections — push new / replace-by-id, footer stays last
+            else item.type == theme
+                RunGen->>State: applyTheme(patch)
+            else item.type == brand
+                RunGen->>State: applyBrand(profile) — fill-missing-only
+            else item.type == message
+                RunGen->>RunGen: setFinalMessage(...) — ends this attempt
+            end
+            RunGen->>Preview: onSectionChanged(id) — flash-highlight
+            Preview->>Preview: SiteRenderer/ShadowRoot re-renders reactively (no network hop)
+        end
+        deactivate Ollama
+        deactivate Proxy
+        deactivate Client
+    end
+    deactivate RunGen
+
+    Note over RunGen,State: Retry/additive correctness property (AGENTS.md, runGeneration.ts docstring):<br/>each attempt re-seeds `sections` from the *live current page*, never resets to empty.<br/>A section is only ever pushed or replaced by id as it streams — never deleted.<br/>A failed/partial attempt keeps whatever it already applied. A "reset then<br/>replay" version of this was a real, shipped data-loss bug once — don't reintroduce it.
