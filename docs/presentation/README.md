@@ -5,6 +5,17 @@ for why both exist.
 
 This folder is a guided walkthrough of the system for review purposes, diagrams plus enough prose to read them without cross-referencing the codebase. For the *why* behind the big calls (agentic-over-structured as the default, builder-owned element identities, the validation/promotion boundary), see [`docs/design-note.md`](../design-note.md), the original draft this walkthrough expands on.
 
+## Contents
+
+1. [Tech stack & key choices](./01-tech-stack.md) 
+   What's used where, and why, organized by the same layers the architecture diagram uses.
+2. [System architecture](./02-architecture.md) 
+   The six layers (state, business context, agent surface, editor preview, editor, storage/db) and how they depend on each other.
+3. [Agentic generation & draft streaming ](./03-agentic-generation-flow.md)  
+   A chat turn on the agentic path: staging, SSE streaming, validation retry, atomic promotion.
+4. [Structured generation & section streaming](./04-structured-generation-flow.md)
+   A chat turn on the structured path: NDJSON streaming, incremental per-section parsing, the retry/additive correctness property.
+
 ## Features
 
 **Guided onboarding.** A short business-discovery flow captures your
@@ -53,17 +64,6 @@ actually match the business and page — not placeholders — and credits them
 automatically.
 
 ![A generated page using real, credited Pexels stock photography](../screenshots/stock-images.png)
-
-## Contents
-
-1. [Tech stack & key choices](./01-tech-stack.md) 
-   What's used where, and why, organized by the same layers the architecture diagram uses.
-2. [System architecture](./02-architecture.md) 
-   The six layers (state, business context, agent surface, editor preview, editor, storage/db) and how they depend on each other.
-3. [Agentic generation & draft streaming ](./03-agentic-generation-flow.md)  
-   A chat turn on the agentic path: staging, SSE streaming, validation retry, atomic promotion.
-4. [Structured generation & section streaming](./04-structured-generation-flow.md)
-   A chat turn on the structured path: NDJSON streaming, incremental per-section parsing, the retry/additive correctness property.
 
 ## How to read the diagrams
 

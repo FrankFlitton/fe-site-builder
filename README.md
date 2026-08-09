@@ -5,6 +5,9 @@ in a chat interface; an LLM builds it and it renders live in a sandboxed
 preview beside the chat. Further conversation refines it — including
 selecting specific elements to target an edit precisely.
 
+> 📖 For a guided, diagram-driven tour of the system architecture, see
+> **[the system-overview walkthrough](docs/presentation/README.md)**.
+
 ## Features
 
 **Guided onboarding.** A short business-discovery flow captures your
