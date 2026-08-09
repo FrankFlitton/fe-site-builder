@@ -55,12 +55,14 @@ Create a `.env` file at the **repository root** (not inside
 
 ```bash
 OLLAMA_CLOUD_KEY=your-ollama-cloud-key
+ANTHROPIC_API_KEY=your-anthropic-key
 PEXELS_API_KEY=your-pexels-key   # optional
 ```
 
 | Variable | Required | What it does |
 | --- | --- | --- |
 | `OLLAMA_CLOUD_KEY` | **Yes** | Ollama Cloud API key — [ollama.com/settings/keys](https://ollama.com/settings/keys). Without this, generation fails immediately with a clear error; nothing else about the app depends on it. |
+| `ANTHROPIC_API_KEY` | **Yes** | Claude Console API Key - [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys) Without this the agent generation mode fails completely. |
 | `PEXELS_API_KEY` | No | Lets the model search Pexels for real stock photos when a page needs one. Without it, generation still works, it just won't fetch real photos. |
 
 Both keys are read **server-side only**, inside Vite dev-server middleware
