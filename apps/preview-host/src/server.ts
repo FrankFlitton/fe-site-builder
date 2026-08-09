@@ -29,4 +29,11 @@ const server = createServer((incoming, outgoing) => {
   incoming.pipe(proxy);
 });
 
+server.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`Preview host: port ${port} is already in use — stop whatever else is running (another \`npm run dev\`?) or set PREVIEW_HOST_PORT to a free port.`);
+    process.exit(1);
+  }
+  throw error;
+});
 server.listen(port, () => console.log(`Preview host listening on http://<chat-id>--<revision>.portico.localhost:${port}`));

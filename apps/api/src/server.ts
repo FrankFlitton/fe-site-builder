@@ -14,4 +14,11 @@ const service = createApiServer({
     ? new ClaudeAgentRunner(process.env.ANTHROPIC_API_KEY, process.env.CLAUDE_AGENT_MODEL ?? "haiku", process.env.PEXELS_API_KEY)
     : undefined,
 });
+service.server.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`Site Builder API: port ${port} is already in use — stop whatever else is running (another \`npm run dev\`?) or set API_PORT to a free port.`);
+    process.exit(1);
+  }
+  throw error;
+});
 service.server.listen(port, () => console.log(`Site Builder API listening on http://app.portico.localhost:${port}`));
