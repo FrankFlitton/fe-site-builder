@@ -153,6 +153,38 @@ describe("preview runtime", () => {
     Object.defineProperty(window, "parent", { value: window, configurable: true });
   });
 
+  it("marquee-drags to select multiple top-level nodes, and swallows the trailing click", () => {
+    document.body.innerHTML = '<div data-builder-id="card-a">A</div><div data-builder-id="card-b">B</div><div data-builder-id="card-c">C</div>';
+    const rects: Record<string, DOMRect> = {
+      "card-a": { left: 0, top: 0, right: 100, bottom: 100 } as DOMRect,
+      "card-b": { left: 150, top: 0, right: 250, bottom: 100 } as DOMRect,
+      "card-c": { left: 400, top: 0, right: 500, bottom: 100 } as DOMRect,
+    };
+    for (const [id, rect] of Object.entries(rects)) {
+      vi.spyOn(document.querySelector<HTMLElement>(`[data-builder-id="${id}"]`)!, "getBoundingClientRect").mockReturnValue(rect);
+    }
+    const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => undefined);
+    const stop = installPreviewRuntime({ pageId: "home", parentOrigin: "https://builder.test" });
+    window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: { type: "sitebuilder:set-edit-mode", active: true } }));
+
+    // Starts on empty space (document.body carries no builder id), so no
+    // modifier is needed — a plain drag on a decorated node would instead be
+    // the block-reorder gesture from onDragStart.
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: -10, clientY: -10 }));
+    document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, clientX: 300, clientY: 50 }));
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "sitebuilder:select", ids: ["card-a", "card-b"] }), "https://builder.test");
+
+    postMessage.mockClear();
+    document.body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: 300, clientY: 50 }));
+    // The browser fires a trailing "click" after mouseup even though the
+    // gesture was a drag; onClick must consume it rather than re-toggling
+    // whatever ended up under the pointer.
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 300, clientY: 50 }));
+    expect(postMessage).not.toHaveBeenCalled();
+    stop();
+    postMessage.mockRestore();
+  });
+
   it("turns edit mode back off on the parent's command", () => {
     document.body.innerHTML = '<button data-builder-id="cta">Book now</button>';
     const postMessage = vi.spyOn(window, "postMessage").mockImplementation(() => undefined);

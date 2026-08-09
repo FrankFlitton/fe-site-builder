@@ -84,6 +84,13 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   };
   let dragState: DragState | undefined;
   let editing: { node: HTMLElement; original: string } | undefined;
+  type MarqueeState = { startX: number; startY: number; baseline: string[]; moved: boolean };
+  let marquee: MarqueeState | undefined;
+  // Set once an actual (moved) marquee drag completes, and consumed by the
+  // very next click — otherwise the native click that follows a mouseup
+  // would re-run onClick's own select/toggle logic against whatever ended up
+  // under the pointer, undoing part of what the marquee just selected.
+  let marqueeJustFinished = false;
   const changeTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   // Off until the parent frame explicitly turns it on (see "sitebuilder:set-edit-mode").
   // A preview opened standalone — not embedded in the builder — has no
@@ -109,8 +116,12 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     [data-builder-id][data-sitebuilder-drop-position=after]::after{bottom:-6px}
     [data-builder-id][data-sitebuilder-changed]{outline:2px solid #f59e0b!important;outline-offset:3px;animation:sitebuilder-changed-flash 1400ms ease-out}
     @keyframes sitebuilder-changed-flash{0%{box-shadow:0 0 0 6px rgb(245 158 11 / .22)}100%{box-shadow:0 0 0 0 transparent}}
+    [data-sitebuilder-runtime=marquee]{position:fixed;z-index:2147483647;display:none;border:1px solid #2563eb;background:rgb(37 99 235 / .12);pointer-events:none}
   `;
   document.head.append(selectionStyle);
+  const marqueeBox = document.createElement("div");
+  marqueeBox.dataset.sitebuilderRuntime = "marquee";
+  document.body.append(marqueeBox);
   const syncSelection = () => {
     document.querySelectorAll<HTMLElement>("[data-builder-id]").forEach((node) => {
       if (selection.has(node.dataset.builderId ?? "")) node.dataset.sitebuilderSelected = "true";
@@ -143,6 +154,8 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       selection.clear();
       syncSelection();
       postSelection();
+      marquee = undefined;
+      marqueeBox.style.display = "none";
     }
     syncDraggables();
   };
@@ -150,6 +163,12 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   post({ type: "sitebuilder:ready", pageId: options.pageId });
 
   const onClick = (event: MouseEvent) => {
+    if (marqueeJustFinished) {
+      marqueeJustFinished = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const navigation = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sitebuilder-page]") : null;
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
     const destination = navigation?.dataset.sitebuilderPage
@@ -246,6 +265,69 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     .map((id) => builderNodeById(id))
     .filter((node): node is HTMLElement => !!node)
     .filter((node, _index, nodes) => !nodes.some((other) => other !== node && other.contains(node)));
+  const rectsIntersect = (a: DOMRect, b: { left: number; top: number; right: number; bottom: number }) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  // A container's box always overlaps the marquee whenever any descendant's
+  // does, so a naive "every touched node" pass always includes every ancestor
+  // up to <body> — dropping straight to selectedTopLevelNodes's "contained by
+  // another hit" filter collapses that to one giant shared ancestor (e.g. the
+  // whole <header>) instead of the individual nav items or cards the user
+  // actually dragged over. Two passes fix it: first reduce to the touched
+  // *leaves* (nodes that don't themselves contain another hit — dropping the
+  // incidental ancestors), then re-group those leaves by their shared direct
+  // child of the leaves' nearest common ancestor, so a drag spanning several
+  // of a card's children still resolves to one hit — the card.
+  const marqueeTopLevelHits = (rect: { left: number; top: number; right: number; bottom: number }) => {
+    const hits = [...document.querySelectorAll<HTMLElement>("[data-builder-id]")].filter((node) => rectsIntersect(node.getBoundingClientRect(), rect));
+    const leaves = hits.filter((node) => !hits.some((other) => other !== node && node.contains(other)));
+    if (!leaves.length) return [];
+    let ancestor: HTMLElement = leaves[0];
+    for (const leaf of leaves) while (!ancestor.contains(leaf)) ancestor = ancestor.parentElement ?? document.documentElement;
+    const representatives = new Set<HTMLElement>();
+    for (const leaf of leaves) {
+      let node = leaf;
+      while (node !== ancestor && node.parentElement && node.parentElement !== ancestor) node = node.parentElement;
+      representatives.add(node);
+    }
+    return [...representatives];
+  };
+  // Every builder node is draggable=true (for block reordering), and native
+  // HTML5 drag always wins a plain drag gesture started on one — so marquee
+  // selection only starts from empty space, or with a modifier held (which
+  // also preventDefaults the mousedown to keep the browser from hijacking
+  // the gesture into a native drag instead).
+  const onMouseDown = (event: MouseEvent) => {
+    if (!editMode || event.button !== 0 || editing) return;
+    if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(input|textarea|select)$/i.test(event.target.tagName))) return;
+    const node = closestBuilderNode(event.target);
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    if (node && !additive) return;
+    event.preventDefault();
+    marquee = { startX: event.clientX, startY: event.clientY, baseline: additive ? [...selection] : [], moved: false };
+  };
+  const onMouseMove = (event: MouseEvent) => {
+    if (!marquee) return;
+    if (!marquee.moved && Math.hypot(event.clientX - marquee.startX, event.clientY - marquee.startY) < 4) return;
+    marquee.moved = true;
+    const rect = {
+      left: Math.min(marquee.startX, event.clientX),
+      top: Math.min(marquee.startY, event.clientY),
+      right: Math.max(marquee.startX, event.clientX),
+      bottom: Math.max(marquee.startY, event.clientY),
+    };
+    marqueeBox.style.display = "block";
+    marqueeBox.style.left = `${rect.left}px`;
+    marqueeBox.style.top = `${rect.top}px`;
+    marqueeBox.style.width = `${rect.right - rect.left}px`;
+    marqueeBox.style.height = `${rect.bottom - rect.top}px`;
+    setSelection(new Set([...marquee.baseline, ...marqueeTopLevelHits(rect).map((hit) => hit.dataset.builderId!)]));
+  };
+  const onMouseUp = () => {
+    if (!marquee) return;
+    if (marquee.moved) marqueeJustFinished = true;
+    marquee = undefined;
+    marqueeBox.style.display = "none";
+  };
   const onDragStart = (event: DragEvent) => {
     if (!editMode) return;
     const node = closestBuilderNode(event.target);
@@ -265,20 +347,21 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     delete node.dataset.sitebuilderDropTarget;
     delete node.dataset.sitebuilderDropPosition;
   });
-  const previewMove = (target: HTMLElement, position: "before" | "after" | "inside") => {
-    if (!dragState) return;
-    if (position === "inside") target.append(...dragState.nodes);
-    else if (position === "before") target.before(...dragState.nodes);
+  // Deliberately does not touch the DOM: reparenting the actual dragged
+  // node(s) here (as an earlier version did, to preview the reflow live)
+  // moves them to sit right under the pointer, so the next dragover tick
+  // hit-tests onto the dragged node itself, trips the self-drag guard below,
+  // and skips preventDefault — which tells the browser to reject the drop.
+  // `drop` never fires, only `dragend` does, silently reverting the move.
+  // The outline + before/after line (see selectionStyle above) give enough
+  // visual feedback without moving real content until a `drop` commits it.
+  const applyMove = (target: HTMLElement, position: "before" | "after" | "inside", nodes: HTMLElement[]) => {
+    if (position === "inside") target.append(...nodes);
+    else if (position === "before") target.before(...nodes);
     else {
       let anchor: HTMLElement = target;
-      for (const node of dragState.nodes) { anchor.after(node); anchor = node; }
+      for (const node of nodes) { anchor.after(node); anchor = node; }
     }
-    dragState.targetId = target.dataset.builderId;
-    dragState.position = position;
-    // The parent toolbar is absolutely positioned over this iframe. Send the
-    // selected elements' new viewport geometry immediately so it follows the
-    // provisional reflow instead of remaining at the drag's starting point.
-    postSelection();
   };
   const onDragOver = (event: DragEvent) => {
     if (!editMode) return;
@@ -292,16 +375,19 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
       ? "inside"
       : event.clientY < rect.top + rect.height / 2 ? "before" : "after";
     target.dataset.sitebuilderDropPosition = position;
-    if (dragState.targetId !== target.dataset.builderId || dragState.position !== position) previewMove(target, position);
+    dragState.targetId = target.dataset.builderId;
+    dragState.position = position;
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
   };
   const onDrop = (event: DragEvent) => {
-    const target = closestBuilderNode(event.target);
     const plannedTarget = dragState?.targetId;
     const plannedPosition = dragState?.position;
     clearDropTarget();
-    if (!target || !dragState || !plannedTarget || !plannedPosition) return;
+    if (!dragState || !plannedTarget || !plannedPosition) return;
+    const target = builderNodeById(plannedTarget);
+    if (!target) return;
     event.preventDefault();
+    applyMove(target, plannedPosition, dragState.nodes);
     dragState.committed = true;
     post({ type: "sitebuilder:move", ids: dragState.ids, targetId: plannedTarget, position: plannedPosition, scrollY: window.scrollY });
   };
@@ -379,6 +465,9 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   };
   document.addEventListener("click", onClick, true);
   document.addEventListener("dblclick", onDoubleClick, true);
+  document.addEventListener("mousedown", onMouseDown, true);
+  document.addEventListener("mousemove", onMouseMove, true);
+  document.addEventListener("mouseup", onMouseUp, true);
   document.addEventListener("dragstart", onDragStart, true);
   document.addEventListener("dragover", onDragOver, true);
   document.addEventListener("drop", onDrop, true);
@@ -389,6 +478,9 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
   return () => {
     document.removeEventListener("click", onClick, true);
     document.removeEventListener("dblclick", onDoubleClick, true);
+    document.removeEventListener("mousedown", onMouseDown, true);
+    document.removeEventListener("mousemove", onMouseMove, true);
+    document.removeEventListener("mouseup", onMouseUp, true);
     document.removeEventListener("dragstart", onDragStart, true);
     document.removeEventListener("dragover", onDragOver, true);
     document.removeEventListener("drop", onDrop, true);
@@ -398,6 +490,7 @@ export function installPreviewRuntime(options: RuntimeOptions): () => void {
     window.removeEventListener("message", onMessage);
     for (const timeout of changeTimeouts.values()) clearTimeout(timeout);
     selectionStyle.remove();
+    marqueeBox.remove();
   };
 }
 
