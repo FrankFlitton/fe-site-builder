@@ -18,7 +18,7 @@ function write(name, chunk) {
   for (const line of String(chunk).split(/(?<=\n)/)) if (line) process.stdout.write(`${prefix(name)} ${line}`);
 }
 
-console.log(`\n\x1b[1m✦ Site Builder local stack${reset}\n${dim}  app      http://localhost:5173\n  api      http://localhost:8787\n  previews http://<chat-id>--<revision>.localhost:8788${reset}\n`);
+console.log(`\n\x1b[1m✦ Site Builder local stack${reset}\n${dim}  app      http://portico.localhost:5173\n  api      http://app.portico.localhost:8787\n  previews http://<chat-id>--<revision>.portico.localhost:8788${reset}\n`);
 const children = services.map(([name, args]) => {
   const child = spawn(npm, args, { stdio: ["inherit", "pipe", "pipe"] });
   for (const stream of [child.stdout, child.stderr]) {

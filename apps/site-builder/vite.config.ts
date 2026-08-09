@@ -18,6 +18,12 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       ollamaProxyPlugin(env.OLLAMA_CLOUD_KEY, env.PEXELS_API_KEY),
     ],
+    server: {
+      // Dev-only host: browsers resolve any *.localhost name to loopback
+      // (RFC 6761) with no /etc/hosts entry needed, and Vite's own Host
+      // header check needs this name allow-listed explicitly.
+      allowedHosts: ['portico.localhost'],
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, './src'),

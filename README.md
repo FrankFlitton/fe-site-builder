@@ -1,4 +1,4 @@
-# fe-site-builder
+# Portico
 
 ## Agentic HTML preview (development)
 
@@ -12,10 +12,10 @@ npm run dev
 
 The API stores its SQLite database and revisioned projects under `data/`
 (ignored by Git). The preview host serves each immutable revision at
-`http://<chat-id>--<revision>.localhost:8788/`, forwarding only to the local
-API. Set `BUILDER_ORIGIN` when the Vite origin differs from
-`http://localhost:5173`. `PREVIEW_HOST_PORT`, `PREVIEW_API_ORIGIN`, and
-`VITE_PREVIEW_ORIGIN` can override the default preview-host arrangement.
+`http://<chat-id>--<revision>.portico.localhost:8788/`, forwarding only to
+the local API. Set `BUILDER_ORIGIN` when the Vite origin differs from
+`http://portico.localhost:5173`. `PREVIEW_HOST_PORT`, `PREVIEW_API_ORIGIN`,
+and `VITE_PREVIEW_ORIGIN` can override the default preview-host arrangement.
 
 To enable Agentic HTML generation, add `ANTHROPIC_API_KEY` to the root `.env`.
 Optionally set `CLAUDE_AGENT_MODEL` (the default is `haiku`). The API starts the
@@ -23,10 +23,11 @@ Claude Code SDK only on the server and constrains it to a staged static project;
 no provider credential is read by the browser. Without this key, structured
 generation still works and Agentic mode reports that generation is unavailable.
 
-A frontend-only, conversational website builder. Describe a site in a chat
-interface; an LLM builds it as a structured document and it renders live in
-a sandboxed preview beside the chat. Further conversation refines it —
-including a select mode for targeting edits at a specific section.
+Portico is a frontend-only, conversational website builder. Describe a site
+in a chat interface; an LLM builds it as a structured document and it
+renders live in a sandboxed preview beside the chat. Further conversation
+refines it — including a select mode for targeting edits at a specific
+section.
 
 For the architecture and the reasoning behind the key decisions (why a
 structured document instead of raw HTML, how streaming/select-mode/theming
@@ -74,10 +75,11 @@ variable, which *would* get inlined into the client bundle.
 npm run dev
 ```
 
-Starts the colored local-stack log for the app at `http://localhost:5173`, the
-API at `http://localhost:8787`, and revision previews at
-`http://<chat-id>--<revision>.localhost:8788`. That's it — install, add the
-key, run dev.
+Starts the colored local-stack log for the app at
+`http://portico.localhost:5173`, the API at
+`http://app.portico.localhost:8787`, and revision previews at
+`http://<chat-id>--<revision>.portico.localhost:8788`. That's it — install,
+add the key, run dev.
 
 ## Other scripts (all run from the repo root)
 
@@ -91,7 +93,7 @@ npm run build       # production build of apps/site-builder
 
 ```
 apps/api/                # API, SQLite, revision validation, agent adapter
-apps/preview-host/       # local revision-origin proxy (`*.localhost:8788`)
+apps/preview-host/       # local revision-origin proxy (`*.portico.localhost:8788`)
 apps/site-builder/       # the Vite + React + TypeScript app
   server/                 # Vite dev-server middleware: LLM proxy, stock-photo search
   src/

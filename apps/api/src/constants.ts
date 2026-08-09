@@ -16,9 +16,9 @@ export const MIME_TYPES: Record<string, string> = {
 /**
  * Matches `apps/preview-host/src/server.ts`'s own `revisionHost` regex,
  * which independently re-derives `{chatId, revision}` gating for the same
- * `<chat-id>--<revision-or-draft>.localhost` host shape. They must stay in
- * sync — see Workstream 1 of the code-quality refactor plan for the
+ * `<chat-id>--<revision-or-draft>.portico.localhost` host shape. They must
+ * stay in sync — see Workstream 1 of the code-quality refactor plan for the
  * duplication this was already caught drifting from (the compiled,
  * since-removed `preview-host/src/server.js`).
  */
-export const REVISION_HOST_PATTERN = /^([0-9a-f-]+)--(draft|[1-9]\d*)\.localhost$/;
+export const REVISION_HOST_PATTERN = /^([0-9a-f-]+)--(draft|[1-9]\d*)\.portico\.localhost$/;

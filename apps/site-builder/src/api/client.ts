@@ -2,7 +2,7 @@ import type { AgenticArtifact, AgenticRevision, BrandProfile, EditorCommand, Gen
 import { parseErrorResponse } from "@/lib/http";
 import { readDelimitedFrames } from "@/lib/stream";
 
-const apiOrigin = import.meta.env.VITE_API_ORIGIN ?? "http://localhost:8787";
+const apiOrigin = import.meta.env.VITE_API_ORIGIN ?? "http://app.portico.localhost:8787";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiOrigin}${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });

@@ -16,9 +16,9 @@ export function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
 }
 
-/** Reflects the builder origin, or any localhost dev origin, so a locally-run Vite dev server on a different port still works. */
+/** Reflects the builder origin, or any localhost/*.localhost dev origin, so a locally-run Vite dev server on a different port or portico.localhost subdomain still works. */
 export function resolveAllowedOrigin(requestOrigin: string | undefined, builderOrigin: string): string {
-  return requestOrigin === builderOrigin || /^http:\/\/localhost:\d+$/.test(requestOrigin ?? "")
+  return requestOrigin === builderOrigin || /^http:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.localhost:\d+$|^http:\/\/localhost:\d+$/i.test(requestOrigin ?? "")
     ? requestOrigin ?? builderOrigin
     : builderOrigin;
 }

@@ -130,6 +130,6 @@ describe("AgenticPreview promotion handoff", () => {
       activeRevision: 2,
       revisions: [revision.revisions[0], editedRevision],
     }));
-    await waitFor(() => expect(screen.getByTitle("Agentic preview: Home")).toHaveAttribute("src", expect.stringContaining("--2.localhost")));
+    await waitFor(() => expect(screen.getByTitle("Agentic preview: Home")).toHaveAttribute("src", expect.stringContaining("--2.portico.localhost")));
   });
 });

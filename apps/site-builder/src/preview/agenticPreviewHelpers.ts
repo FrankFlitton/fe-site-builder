@@ -2,13 +2,13 @@ import type { AgenticArtifact, PreviewRuntimeEvent } from "@fe-site-builder/sche
 
 export type SelectionItem = NonNullable<Extract<PreviewRuntimeEvent, { type: "sitebuilder:select" }>["items"]>[number];
 
-const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://localhost:8788";
+const previewOrigin = import.meta.env.VITE_PREVIEW_ORIGIN ?? "http://portico.localhost:8788";
 
 export function previewUrl(chatId: string, revision: number | "draft", pageId?: string): string {
   const host = new URL(previewOrigin);
   const suffix = pageId ? `/${encodeURIComponent(pageId)}` : "";
-  if (host.hostname === "localhost") {
-    return `${host.protocol}//${chatId}--${revision}.localhost${host.port ? `:${host.port}` : ""}${suffix}`;
+  if (host.hostname === "localhost" || host.hostname.endsWith(".localhost")) {
+    return `${host.protocol}//${chatId}--${revision}.${host.hostname}${host.port ? `:${host.port}` : ""}${suffix}`;
   }
   return `${previewOrigin}/preview/${encodeURIComponent(chatId)}/${revision}/${pageId ? encodeURIComponent(pageId) : ""}`;
 }

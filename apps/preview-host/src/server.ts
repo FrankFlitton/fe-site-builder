@@ -8,7 +8,7 @@ const upstream = new URL(process.env.PREVIEW_API_ORIGIN ?? DEFAULT_PREVIEW_API_O
 const server = createServer((incoming, outgoing) => {
   if (!REVISION_HOST_PATTERN.test(incoming.headers.host ?? "")) {
     outgoing.writeHead(404, { "content-type": "application/json; charset=utf-8" });
-    outgoing.end(JSON.stringify({ error: "Use <chat-id>--<revision>.localhost (or <chat-id>--draft.localhost) for previews." }));
+    outgoing.end(JSON.stringify({ error: "Use <chat-id>--<revision>.portico.localhost (or <chat-id>--draft.portico.localhost) for previews." }));
     return;
   }
   const proxy = requestUpstream({
@@ -29,4 +29,4 @@ const server = createServer((incoming, outgoing) => {
   incoming.pipe(proxy);
 });
 
-server.listen(port, () => console.log(`Preview host listening on http://<chat-id>--<revision>.localhost:${port}`));
+server.listen(port, () => console.log(`Preview host listening on http://<chat-id>--<revision>.portico.localhost:${port}`));

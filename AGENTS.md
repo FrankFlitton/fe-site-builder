@@ -44,7 +44,7 @@ npm workspaces, three apps and four packages:
   See `apps/api/README.md`.
 - `apps/preview-host` — local-only reverse proxy giving every promoted
   agentic revision an isolated origin at
-  `http://<chat-id>--<revision>.localhost:8788/`, forwarding to `apps/api`.
+  `http://<chat-id>--<revision>.portico.localhost:8788/`, forwarding to `apps/api`.
   See `apps/preview-host/README.md`.
 - `packages/schema` — framework-agnostic types + pure logic shared by both
   paths: the `SiteDocument`/`SectionNode`/`SiteTheme` shapes, the section
@@ -144,7 +144,7 @@ Always from the repo root (npm workspaces):
 
 ```bash
 npm install
-npm run dev          # scripts/dev.mjs: Vite app (5173), API (8787), preview host (8788)
+npm run dev          # scripts/dev.mjs: Vite app (portico.localhost:5173), API (app.portico.localhost:8787), preview host (<chat-id>--<revision>.portico.localhost:8788)
 npm test              # vitest across every workspace package (root vitest.config.ts uses `projects`)
 npm run typecheck     # tsc -b --noEmit in every workspace package
 npm run build          # production build (site-builder, api, preview-host)
@@ -168,9 +168,9 @@ pointed explicitly at the repo root.
 | `CLAUDE_AGENT_MODEL` | No | Optional Claude Code model alias or ID for agentic generation; defaults to `haiku`. |
 | `API_PORT` | No | Port for `apps/api`; defaults to `8787`. |
 | `SITE_BUILDER_DATA_DIR` | No | Overrides where `apps/api` stores SQLite + revisioned static projects (default: repo-root `data/`, gitignored). |
-| `BUILDER_ORIGIN` | No | Origin `apps/api` treats as the trusted builder frontend; defaults to `http://localhost:5173`. |
+| `BUILDER_ORIGIN` | No | Origin `apps/api` treats as the trusted builder frontend; defaults to `http://portico.localhost:5173`. |
 | `PREVIEW_HOST_PORT` | No | Port for `apps/preview-host`; defaults to `8788`. |
-| `PREVIEW_API_ORIGIN` | No | Upstream API origin `apps/preview-host` proxies to; defaults to `http://localhost:8787`. |
+| `PREVIEW_API_ORIGIN` | No | Upstream API origin `apps/preview-host` proxies to; defaults to `http://app.portico.localhost:8787`. |
 | `VITE_PREVIEW_ORIGIN` | No | Client-side origin the site-builder app points at for revision previews; keep aligned with `PREVIEW_HOST_PORT`. |
 
 Never commit `.env` — it's gitignored. Never put provider secrets

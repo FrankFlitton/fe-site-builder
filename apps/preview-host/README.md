@@ -4,12 +4,12 @@ A local-only reverse proxy that gives every promoted agentic revision an
 isolated origin:
 
 ```text
-http://<chat-id>--<revision>.localhost:8788/
+http://<chat-id>--<revision>.portico.localhost:8788/
 ```
 
 It accepts only that host shape and forwards requests, preserving `Host`, to
-the API service (default `http://localhost:8787`). The API remains responsible
-for authorization, validation, CSP, and reading revision files.
+the API service (default `http://app.portico.localhost:8787`). The API remains
+responsible for authorization, validation, CSP, and reading revision files.
 
 ## Development
 

@@ -12,10 +12,11 @@ Run the complete stack from the repository root:
 npm run dev
 ```
 
-The app runs at `http://localhost:5173`. Its API is normally
-`http://localhost:8787`; set `VITE_API_ORIGIN` only when using another API
-origin. Agentic previews use `VITE_PREVIEW_ORIGIN` (normally
-`http://localhost:8788`).
+The app runs at `http://portico.localhost:5173`. Its API is normally
+`http://app.portico.localhost:8787`; set `VITE_API_ORIGIN` only when using
+another API origin. Agentic previews use `VITE_PREVIEW_ORIGIN` (normally
+`http://portico.localhost:8788`, with each preview served from
+`<chat-id>--<revision>.portico.localhost:8788`).
 
 ## Key boundaries
 
