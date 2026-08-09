@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { type ContentImage, type SectionNode } from "@fe-site-builder/schema";
 import { cn } from "@/lib/utils";
 import { useSessionsStore, type Session } from "@/store/sessions";
@@ -14,17 +15,18 @@ import { bestIntersectingSection } from "@/editor/selection";
 import { AgenticPreview } from "@/preview/AgenticPreview";
 import { FloatingPanel } from "@/components/FloatingPanel";
 import { useEscapeDismiss } from "@/lib/useEscapeDismiss";
+import { sitePath } from "@/routes/sitePath";
 
-export function Builder() {
+export function Builder({ requestedVersion }: { requestedVersion?: number }) {
   const activeSession = useSessionsStore((state) =>
     state.activeSessionId ? state.sessions[state.activeSessionId] : undefined,
   );
 
   if (!activeSession) return null;
-  return <BuilderContent activeSession={activeSession} />;
+  return <BuilderContent activeSession={activeSession} requestedVersion={requestedVersion} />;
 }
 
-function BuilderContent({ activeSession }: { activeSession: Session }) {
+function BuilderContent({ activeSession, requestedVersion }: { activeSession: Session; requestedVersion?: number }) {
   const updateSite = useSessionsStore((state) => state.updateSite);
   const createSession = useSessionsStore((state) => state.createSession);
   const setAgenticArtifact = useSessionsStore((state) => state.setAgenticArtifact);
@@ -41,6 +43,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
   const [selectedRect, setSelectedRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
   const [agenticToolbarHost, setAgenticToolbarHost] = useState<HTMLDivElement | null>(null);
+  const navigate = useNavigate();
 
   const sections = activeSession.site.pages[0]?.sections ?? [];
   const generationMode = activeSession.generationMode ?? "structured";
@@ -207,6 +210,8 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
               artifact={activeSession.agentic}
               editing={mode === "select"}
               onArtifactChange={(artifact) => setAgenticArtifact(activeSession.id, artifact)}
+              requestedVersion={requestedVersion}
+              onViewedRevisionChange={(version) => navigate(sitePath(activeSession.id, version))}
               mode={mode}
               onToggleMode={() => setMode(mode === "select" ? "off" : "select")}
               isFullscreen={isPreviewFullscreen}
@@ -238,7 +243,7 @@ function BuilderContent({ activeSession }: { activeSession: Session }) {
             </div>}
           </div>
         </div>
-        <FloatingPanel boundsRef={workspaceRef} onNewChat={() => createSession()}><Thread /></FloatingPanel>
+        <FloatingPanel boundsRef={workspaceRef} onNewChat={() => navigate(sitePath(createSession()))}><Thread /></FloatingPanel>
       </RuntimeProvider>
     </div>
   );

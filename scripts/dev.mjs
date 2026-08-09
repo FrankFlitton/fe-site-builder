@@ -14,8 +14,20 @@ function prefix(name) {
   return `${colors[name]}▸ ${name.padEnd(4)}${reset}`;
 }
 
+// Vite prints its own "Local:" URL against the bare `localhost` it bound to,
+// not the `portico.localhost` name allowed via allowedHosts — rewrite it so
+// the cmd+click link in the terminal lands on an origin that actually works
+// end-to-end (CORS, postMessage origin checks) instead of a plain-localhost
+// origin that only half-works.
+function brandLocalUrl(line) {
+  return line.replace(/http:\/\/localhost(:\d+)/g, "http://portico.localhost$1");
+}
+
 function write(name, chunk) {
-  for (const line of String(chunk).split(/(?<=\n)/)) if (line) process.stdout.write(`${prefix(name)} ${line}`);
+  for (const line of String(chunk).split(/(?<=\n)/)) {
+    if (!line) continue;
+    process.stdout.write(`${prefix(name)} ${name === "APP" ? brandLocalUrl(line) : line}`);
+  }
 }
 
 console.log(`\n\x1b[1m✦ Site Builder local stack${reset}\n${dim}  app      http://portico.localhost:5173\n  api      http://app.portico.localhost:8787\n  previews http://<chat-id>--<revision>.portico.localhost:8788${reset}\n`);

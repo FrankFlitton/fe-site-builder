@@ -122,7 +122,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (!sessionId) return;
     const session = useSessionsStore.getState().sessions[sessionId];
     if (!session) return;
-    const nextTitle = session.title === "Untitled site" ? agenticTitleFromPrompt(input) : session.title;
+    // True only on a chat's very first turn — later turns keep whatever
+    // title is already set rather than re-guessing on every message.
+    const isInitialTitleTurn = session.title === "Untitled site";
+    // The approved business name (set during onboarding) is authoritative
+    // when available; only guess from the raw prompt text as a fallback for
+    // a freeform chat that skipped onboarding entirely. Corrected below,
+    // once the agent's own manifest name is known, in case this guess (or a
+    // skipped business name) was wrong.
+    const brandName = useBrandStore.getState().profile.name?.trim();
+    const nextTitle = isInitialTitleTurn ? (brandName || agenticTitleFromPrompt(input)) : session.title;
     if (nextTitle !== session.title) renameSession(sessionId, nextTitle);
     const assistantMessage = addMessage(sessionId, { role: "assistant", content: INITIAL_STATUS });
     // The activity row is the loading affordance; status and tool records
@@ -138,6 +147,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     // block never reached its normal end.
     let apiChatId: string | undefined = session.apiChatId;
     let promotedRevision: number | undefined;
+    let manifestName: string | undefined;
     try {
       if (!apiChatId) {
         const remote = await apiClient.createChat(nextTitle, "agentic");
@@ -214,6 +224,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             const existing = useSessionsStore.getState().sessions[sessionId]?.agentic;
             setAgenticArtifact(sessionId, withPromotedRevision(existing, revision), resolvedChatId);
             promotedRevision = revision.revision;
+            manifestName = revision.manifest.name;
             // Not persisted server-side — capture it now, off the live
             // event, or it's gone once the stream ends.
             if (revision.changedElementIds) {
@@ -226,6 +237,19 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       if (remote.agentic) {
         setAgenticArtifact(sessionId, remote.agentic, resolvedChatId);
         promotedRevision ??= remote.agentic.activeRevision;
+        manifestName ??= remote.agentic.revisions.find((item) => item.revision === promotedRevision)?.manifest.name;
+      }
+      // The agent's own manifest name is the most reliable business name
+      // available — more so than the brand-profile/prompt-derived guess used
+      // to title the chat before generation even started (e.g. when the
+      // onboarding business-name step was skipped). Only overwrite that
+      // guess, never a title the guess itself didn't set.
+      if (isInitialTitleTurn && manifestName) {
+        const titleNow = useSessionsStore.getState().sessions[sessionId]?.title;
+        if (titleNow === nextTitle && manifestName !== nextTitle) {
+          renameSession(sessionId, manifestName);
+          await apiClient.renameChat(resolvedChatId, manifestName);
+        }
       }
       const current = useSessionsStore.getState().sessions[sessionId]?.messages
         .find((message) => message.id === assistantMessage.id)?.content;

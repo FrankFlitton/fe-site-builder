@@ -8,6 +8,7 @@ import { cleanupOnboardingAnswer, type OnboardingField } from "@/llm/client";
 import { useModelStore } from "@/store/modelStore";
 import { useBrandStore } from "@/store/brandStore";
 import { useSessionsStore } from "@/store/sessions";
+import { sitePath } from "@/routes/sitePath";
 
 type BrowserRecognition = {
   continuous: boolean;
@@ -163,7 +164,7 @@ function Approval() {
     const sessionId = ensureSession();
     finish();
     useSessionsStore.getState().scheduleInitialGeneration(sessionId, initialSitePrompt(useBrandStore.getState().profile));
-    navigate("/");
+    navigate(sitePath(sessionId));
   };
 
   return (

@@ -45,6 +45,16 @@ describe("agenticTitleFromPrompt", () => {
   it("strips node references embedded in a select-mode prompt", () => {
     expect(agenticTitleFromPrompt('for :node[Hero]{id="abc"} a bakery')).toBe("bakery");
   });
+
+  it("ignores a 'for' clause in a later sentence, using the first sentence's subject instead", () => {
+    // This is the exact onboarding boilerplate (initialSitePrompt) when the
+    // business name was skipped — its own "for" belongs to a different
+    // clause ("...business profile for the copy, visual direction...") and
+    // must not be mistaken for the site's subject.
+    expect(agenticTitleFromPrompt(
+      "Create a complete, polished first website. Use the approved shared business profile for the copy, visual direction, and calls to action. Make thoughtful choices where details are still open.",
+    )).toBe("Create a complete, polished first website");
+  });
 });
 
 describe("agenticRevisionFromEvent", () => {

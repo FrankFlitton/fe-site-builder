@@ -4,6 +4,7 @@ import { useBrandStore } from "@/store/brandStore";
 import { useSessionsStore } from "@/store/sessions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { sitePath } from "@/routes/sitePath";
 
 /**
  * `hidden` (not just `truncate`) so a collapsed label takes no layout
@@ -27,12 +28,23 @@ export function SessionSidebar() {
   return (
     <aside className="group/nav relative z-40 w-14 shrink-0">
       <div className="absolute inset-y-0 left-0 z-40 flex w-14 flex-col gap-2 overflow-hidden border-r border-border bg-background p-3 transition-[width] duration-200 ease-out group-hover/nav:w-56 group-hover/nav:shadow-xl group-focus-within/nav:w-56">
+        <Link
+          to="/"
+          aria-label="Portico home"
+          className="flex h-8 shrink-0 items-center justify-center gap-2 rounded-md px-0 transition-colors hover:bg-accent group-hover/nav:justify-start group-hover/nav:px-1 group-focus-within/nav:justify-start group-focus-within/nav:px-1"
+        >
+          <img
+            src="/portico-logo.png"
+            alt=""
+            className="size-7 shrink-0 rounded-md object-contain"
+          />
+          <span className={expandableLabel}>portico</span>
+        </Link>
         <Button
           size="sm"
           className="shrink-0 justify-center gap-2 group-hover/nav:justify-start group-focus-within/nav:justify-start"
           onClick={() => {
-            createSession();
-            navigate("/");
+            navigate(sitePath(createSession()));
           }}
         >
           <Plus className="size-4 shrink-0" />
@@ -48,7 +60,7 @@ export function SessionSidebar() {
                 type="button"
                 onClick={() => {
                   setActiveSession(session.id);
-                  navigate("/");
+                  navigate(sitePath(session.id));
                 }}
                 className={cn(
                   "flex-1 truncate rounded-md px-2 py-1 text-left text-sm",

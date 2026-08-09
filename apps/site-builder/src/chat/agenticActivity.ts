@@ -17,8 +17,13 @@ export function agenticActivityDetail(input: unknown): string | undefined {
 
 export function agenticTitleFromPrompt(input: string): string {
   const text = input.replace(/:node\[[^\]]*\]\{id=[^}]*\}/g, "").replace(/\s+/g, " ").trim();
-  const subject = /\bfor\s+(.+)/i.exec(text)?.[1] ?? text;
-  const title = subject.replace(/^(?:a|an|the)\s+/i, "").replace(/[.!?].*$/, "").trim();
+  // Scoped to the first sentence only — a multi-sentence prompt (e.g. the
+  // onboarding boilerplate's "...website. Use the approved shared business
+  // profile for the copy...") has its own unrelated "for" clause later on,
+  // and a whole-string match picks that up instead of the intended subject.
+  const firstSentence = text.split(/[.!?]/, 1)[0] ?? text;
+  const subject = /\bfor\s+(.+)/i.exec(firstSentence)?.[1] ?? firstSentence;
+  const title = subject.replace(/^(?:a|an|the)\s+/i, "").trim();
   return title.length > 56 ? `${title.slice(0, 53).trimEnd()}…` : title || "Untitled site";
 }
 

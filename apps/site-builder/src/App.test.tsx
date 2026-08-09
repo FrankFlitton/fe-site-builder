@@ -74,6 +74,8 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "New site" }));
 
     expect(screen.getAllByRole("button", { name: "Untitled site" })).toHaveLength(2);
+    const activeSessionId = useSessionsStore.getState().activeSessionId!;
+    expect(window.location.pathname).toBe(`/sites/${activeSessionId}`);
   });
 
   it("keeps onboarding focused and offers accessible discovery controls", () => {

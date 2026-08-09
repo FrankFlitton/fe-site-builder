@@ -38,6 +38,32 @@ afterEach(() => {
 });
 
 describe("AgenticPreview promotion handoff", () => {
+  it("opens a route-pinned version and returns to the latest route on selection", async () => {
+    const user = userEvent.setup();
+    const onViewedRevisionChange = vi.fn();
+    const latest = {
+      ...revision,
+      activeRevision: 2,
+      revisions: [
+        revision.revisions[0],
+        { ...revision.revisions[0], revision: 2, hash: "revision-two", source: "editor" as const },
+      ],
+    };
+    render(
+      <AgenticPreview
+        chatId="chat"
+        artifact={latest}
+        editing
+        requestedVersion={1}
+        onViewedRevisionChange={onViewedRevisionChange}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTitle("Agentic preview: Home")).toHaveAttribute("src", expect.stringContaining("--1.portico.localhost")));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Preview version" }), "2");
+    expect(onViewedRevisionChange).toHaveBeenCalledWith(undefined);
+  });
+
   it("keeps the selected-element toolbar focused on editing controls", () => {
     render(<AgenticPreview chatId="chat" artifact={revision} editing />);
     const frame = screen.getByTitle("Agentic preview: Home");

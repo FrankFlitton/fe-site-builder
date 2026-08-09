@@ -50,6 +50,9 @@ type Props = {
   onToggleFullscreen?: () => void;
   /** Desktop workspace toolbar host; tests/fullscreen retain an inline toolbar. */
   toolbarHost?: HTMLElement | null;
+  /** A route-pinned historical revision; omitted means follow the latest. */
+  requestedVersion?: number;
+  onViewedRevisionChange?: (version: number | undefined) => void;
 };
 /** Cross-origin, script-sandboxed projection of a promoted static revision. */
 export function AgenticPreview({
@@ -62,6 +65,8 @@ export function AgenticPreview({
   isFullscreen,
   onToggleFullscreen,
   toolbarHost,
+  requestedVersion,
+  onViewedRevisionChange,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -78,6 +83,12 @@ export function AgenticPreview({
   const [viewedRevision, setViewedRevision] = useState<number | undefined>(
     artifact?.activeRevision,
   );
+  useEffect(() => {
+    if (requestedVersion === undefined) return;
+    if (artifact?.revisions.some((item) => item.revision === requestedVersion)) {
+      setViewedRevision(requestedVersion);
+    }
+  }, [artifact, requestedVersion]);
   // While the agent is generating, watch its staging directory directly
   // instead of the last-promoted revision — agenticDraftStore is updated by
   // RuntimeProvider as the run progresses.
@@ -404,7 +415,7 @@ export function AgenticPreview({
             <div className="flex size-10 items-center justify-center rounded border border-border bg-background">
               <Sparkles className="size-4 text-foreground" />
             </div>
-            <p className="max-w-xs text-sm text-muted-foreground">
+            <p className="max-w-xs text-sm text-muted-foreground bg-background p-2 pb-3">
               Agentic generation will appear here after the API promotes its
               first revision.
             </p>
@@ -436,7 +447,11 @@ export function AgenticPreview({
                   aria-label="Preview version"
                   value={revision}
                   onChange={(event) => {
-                    setViewedRevision(Number(event.target.value));
+                    const nextVersion = Number(event.target.value);
+                    setViewedRevision(nextVersion);
+                    onViewedRevisionChange?.(
+                      nextVersion === artifact?.activeRevision ? undefined : nextVersion,
+                    );
                     clearEditorSelection();
                   }}
                   className="rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground"
@@ -512,6 +527,7 @@ export function AgenticPreview({
             className="h-6 px-2 text-xs"
             onClick={() => {
               setViewedRevision(artifact?.activeRevision);
+              onViewedRevisionChange?.(undefined);
               clearEditorSelection();
             }}
           >
