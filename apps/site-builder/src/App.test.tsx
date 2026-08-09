@@ -12,6 +12,13 @@ beforeEach(() => {
   useSessionsStore.setState({ sessions: {}, activeSessionId: null });
   useBrandStore.setState({ profile: {}, onboarding: { status: "not_started", currentStep: 0 } });
   useMarketingBriefStore.setState({ brief: null });
+  // Layout hydrates sessions from GET /api/chats on every mount. Stub it to
+  // an empty list by default so tests stay hermetic (no real network call,
+  // no session state leaking in from whatever a locally-running dev API
+  // happens to have) — tests exercising their own fetch behavior override
+  // this via their own vi.stubGlobal("fetch", ...) call, which fully
+  // replaces this default.
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -200,7 +207,7 @@ describe("App", () => {
 
   it("retries an assistant response and replaces its generated page instead of compounding it", async () => {
     useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
-    const fetchMock = vi.fn()
+    const chatMock = vi.fn()
       .mockResolvedValueOnce(chatResponse(generatedPage(
         { id: "first-footer", kind: "footer", variant: "simple", content: { companyName: "First footer" } },
         "First draft.",
@@ -209,7 +216,10 @@ describe("App", () => {
         { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Retried hero" } },
         "Retried draft.",
       )));
-    vi.stubGlobal("fetch", fetchMock);
+    // Layout also fetches GET .../api/chats (session hydration) on mount —
+    // route by URL so that unrelated call doesn't consume a /api/chat
+    // response meant for actual generation.
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url.endsWith("/api/chat") ? chatMock() : Promise.resolve({ ok: true, status: 200, json: async () => [] }))));
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole("button", { name: "Model" }));
@@ -223,7 +233,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     await screen.findByText("Retried draft.");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(chatMock).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("First draft.")).not.toBeInTheDocument();
     const root = screen.getByTestId("shadow-preview-host").shadowRoot!;
     expect(root.textContent).toContain("Retried hero");
@@ -232,7 +242,7 @@ describe("App", () => {
 
   it("edits a user request and regenerates from the page state before that request", async () => {
     useBrandStore.setState({ onboarding: { status: "complete", currentStep: 9 } });
-    const fetchMock = vi.fn()
+    const chatMock = vi.fn()
       .mockResolvedValueOnce(chatResponse(generatedPage(
         { id: "original-footer", kind: "footer", variant: "simple", content: { companyName: "Original footer" } },
         "Original draft.",
@@ -241,7 +251,10 @@ describe("App", () => {
         { id: "hero", kind: "hero", variant: "centered-poster", content: { headline: "Edited hero" } },
         "Edited draft.",
       )));
-    vi.stubGlobal("fetch", fetchMock);
+    // Layout also fetches GET .../api/chats (session hydration) on mount —
+    // route by URL so that unrelated call doesn't consume a /api/chat
+    // response meant for actual generation.
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url.endsWith("/api/chat") ? chatMock() : Promise.resolve({ ok: true, status: 200, json: async () => [] }))));
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole("button", { name: "Model" }));
@@ -258,7 +271,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Update" }));
 
     await screen.findByText("Edited draft.");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(chatMock).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("Original draft.")).not.toBeInTheDocument();
     expect(screen.getByText("Build the edited hero")).toBeInTheDocument();
     const root = screen.getByTestId("shadow-preview-host").shadowRoot!;

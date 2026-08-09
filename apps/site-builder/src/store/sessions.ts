@@ -102,6 +102,26 @@ interface SessionsState {
   setAgenticArtifact: (sessionId: string, artifact: AgenticArtifact, apiChatId?: string) => void;
   scheduleInitialGeneration: (sessionId: string, prompt: string) => void;
   consumeInitialGeneration: (sessionId: string) => string | undefined;
+  /**
+   * Adds a local session for any server chat not already represented here
+   * (matched by `apiChatId`) — e.g. one created in a different browser, or
+   * seeded directly against the API. SQLite (via `apps/api`) is canonical
+   * for a chat's existence, title, and agentic revisions; the browser-local
+   * message transcript is not persisted server-side, so a hydrated session
+   * starts with an empty one rather than fabricating history. Never
+   * overwrites a session already known locally, to avoid clobbering
+   * in-progress local edits.
+   */
+  hydrateFromServer: (chats: RemoteChat[]) => void;
+}
+
+export interface RemoteChat {
+  id: string;
+  title: string;
+  mode: GenerationMode;
+  agentic?: AgenticArtifact;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Merges a patch into a session and bumps its `updatedAt` — the shape every mutator below applies. */
@@ -323,6 +343,28 @@ export const useSessionsStore = create<SessionsState>()(
           return { sessions: { ...state.sessions, [sessionId]: touch(sessionWithoutPending, {}) } };
         });
         return prompt;
+      },
+
+      hydrateFromServer: (chats) => {
+        set((state) => {
+          const knownApiChatIds = new Set(
+            Object.values(state.sessions).map((session) => session.apiChatId).filter((id): id is string => Boolean(id)),
+          );
+          const additions: Record<string, Session> = {};
+          for (const chat of chats) {
+            if (knownApiChatIds.has(chat.id)) continue;
+            const session = createSessionRecord(chat.title);
+            additions[session.id] = {
+              ...session,
+              createdAt: Date.parse(chat.createdAt) || session.createdAt,
+              updatedAt: Date.parse(chat.updatedAt) || session.updatedAt,
+              generationMode: chat.mode,
+              agentic: chat.agentic,
+              apiChatId: chat.id,
+            };
+          }
+          return Object.keys(additions).length === 0 ? state : { sessions: { ...state.sessions, ...additions } };
+        });
       },
     }),
     {

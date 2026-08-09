@@ -10,7 +10,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
+/** The wire shape of `GET /api/chats` (packages/storage's `StoredChat`, minus the structured-site payload this client doesn't need). Defined locally rather than importing the server-only storage package's type from browser code. */
+export type RemoteChatSummary = {
+  id: string;
+  title: string;
+  mode: GenerationMode;
+  agentic?: AgenticArtifact;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export const apiClient = {
+  listChats: () => request<RemoteChatSummary[]>("/api/chats"),
   createChat: (title: string, mode: GenerationMode) => request<{ id: string }>("/api/chats", { method: "POST", body: JSON.stringify({ title, mode }) }),
   renameChat: (id: string, title: string) => request<void>(`/api/chats/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({ title }) }),
   saveBusinessContext: (profile: BrandProfile) => request<void>("/api/business-context", { method: "PUT", body: JSON.stringify(profile) }),

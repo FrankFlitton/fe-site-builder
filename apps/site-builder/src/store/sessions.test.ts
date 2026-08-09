@@ -122,6 +122,31 @@ describe("useSessionsStore", () => {
     expect(useSessionsStore.getState().consumeInitialGeneration(id)).toBeUndefined();
   });
 
+  it("hydrates a local session for a server chat this browser doesn't know about yet", () => {
+    useSessionsStore.getState().hydrateFromServer([
+      { id: "server-chat-1", title: "Hearth & Bean", mode: "agentic", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" },
+    ]);
+
+    const sessions = Object.values(useSessionsStore.getState().sessions);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({ title: "Hearth & Bean", apiChatId: "server-chat-1", generationMode: "agentic", messages: [] });
+  });
+
+  it("does not duplicate or overwrite a session already known locally by apiChatId", () => {
+    const id = useSessionsStore.getState().createSession("Local title");
+    useSessionsStore.setState((state) => ({
+      sessions: { ...state.sessions, [id]: { ...state.sessions[id]!, apiChatId: "server-chat-1" } },
+    }));
+
+    useSessionsStore.getState().hydrateFromServer([
+      { id: "server-chat-1", title: "Server-side title", mode: "agentic", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" },
+    ]);
+
+    const sessions = Object.values(useSessionsStore.getState().sessions);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.title).toBe("Local title");
+  });
+
   it("rehydrates state from localStorage", async () => {
     const id = useSessionsStore.getState().createSession("Reloaded");
     const persisted = localStorage.getItem(STORAGE_KEY)!;
