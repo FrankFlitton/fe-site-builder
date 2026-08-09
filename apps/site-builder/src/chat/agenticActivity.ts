@@ -1,4 +1,13 @@
+import { unstable_defaultDirectiveFormatter } from "@assistant-ui/react";
 import { isAgenticManifest, type AgenticArtifact, type AgenticRevision } from "@fe-site-builder/schema";
+
+/** Strips `:type[label]{name=id}` directives (see components/assistant-ui/node-directive.tsx) — e.g. deriving a chat title from the prompt. */
+function stripDirectives(input: string): string {
+  return unstable_defaultDirectiveFormatter.parse(input)
+    .filter((segment) => segment.kind === "text")
+    .map((segment) => segment.text)
+    .join("");
+}
 
 export function agenticActivityLabel(text: string): string {
   const firstLine = text.split("\n").find((line) => line.trim().length > 0)?.trim() ?? text;
@@ -16,7 +25,7 @@ export function agenticActivityDetail(input: unknown): string | undefined {
 }
 
 export function agenticTitleFromPrompt(input: string): string {
-  const text = input.replace(/:node\[[^\]]*\]\{id=[^}]*\}/g, "").replace(/\s+/g, " ").trim();
+  const text = stripDirectives(input).replace(/\s+/g, " ").trim();
   // Scoped to the first sentence only — a multi-sentence prompt (e.g. the
   // onboarding boilerplate's "...website. Use the approved shared business
   // profile for the copy...") has its own unrelated "for" clause later on,

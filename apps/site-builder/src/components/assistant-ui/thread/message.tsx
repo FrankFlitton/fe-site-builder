@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useContext, type FC } from "react";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
+import { NodeDirectiveText } from "@/components/assistant-ui/node-directive";
 import {
   Reasoning,
   ReasoningContent,
@@ -247,7 +248,7 @@ const UserMessage: FC = () => {
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
         <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 text-sm leading-6 wrap-break-word empty:hidden">
-          <MessagePrimitive.Parts />
+          <MessagePrimitive.Parts components={{ Text: NodeDirectiveText }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
           <UserActionBar />

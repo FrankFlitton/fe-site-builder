@@ -2,20 +2,22 @@ import {
   ComposerPrimitive,
   AuiIf,
   QueueItemPrimitive,
-  useAui,
   useAuiState,
   unstable_useComposerInput,
 } from "@assistant-ui/react";
 import { ArrowUpIcon, FastForwardIcon, MicIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, type FC } from "react";
+import { Badge } from "@/components/assistant-ui/badge";
 import { ComposerAddAttachment, ComposerAttachments } from "@/components/assistant-ui/attachment";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
+import { NodeReferenceIcon, sanitizeNodeDirective, serializeNodeDirective } from "@/components/assistant-ui/node-directive";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSelectionStore } from "@/store/selectionStore";
 import { useSessionsStore } from "@/store/sessions";
 import { useAgenticReferenceStore } from "@/store/agenticReferenceStore";
+import { useComposerReferencesStore } from "@/store/composerReferencesStore";
 import { useMarketingBriefStore } from "@/store/marketingBriefStore";
 import { useModelStore } from "@/store/modelStore";
 import { AGENT_MODEL_OPTIONS, MODEL_OPTIONS } from "@/llm/models";
@@ -75,37 +77,85 @@ const ComposerSelectionFocus: FC<{ targetLabel?: string }> = ({ targetLabel }) =
   return null;
 };
 
-/** Receives an editor handoff without coupling the cross-origin iframe to assistant-ui. */
+/**
+ * Receives an editor handoff without coupling the cross-origin iframe to
+ * assistant-ui. Attaches each referenced element as a chip (via
+ * composerReferencesStore) rather than inserting directive text straight
+ * into the textarea — a plain `<textarea>` can't render an inline chip, so
+ * the directive text itself is only spliced in at send time, see
+ * `useSendWithReferences` below.
+ */
 const AgenticReferenceFocus: FC = () => {
-  const { setText, value } = unstable_useComposerInput();
   const reference = useAgenticReferenceStore((state) => state.reference);
   const clearReference = useAgenticReferenceStore((state) => state.clearReference);
+  const addReferences = useComposerReferencesStore((state) => state.addReferences);
 
   useEffect(() => {
     if (!reference) return;
-    // assistant-ui Directive Text syntax keeps the compact, friendly label
-    // visible to a person while preserving the stable builder id the agent
-    // must use to address the actual HTML node.
-    const directives = reference.elements.map((element) => {
-      const safeId = element.id.replace(/[^A-Za-z0-9_-]/g, "");
-      const safeLabel = `${element.tagName} · ${element.label}`.replace(/[\[\]{}\r\n]/g, " ").trim().slice(0, 72);
-      return safeId ? `:node[${safeLabel}]{id=${safeId}}` : "";
-    }).filter(Boolean).join(" ");
+    const refs = reference.elements
+      .map((element) => sanitizeNodeDirective({ id: element.id, label: `${element.tagName} · ${element.label}` }))
+      .filter((ref) => ref.id);
     clearReference();
-    if (!directives) return;
-    setText(value ? `${value}\n\n${directives} ` : `${directives} `);
+    if (!refs.length) return;
+    addReferences(refs);
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus());
-  }, [reference, clearReference, setText, value]);
+  }, [reference, clearReference, addReferences]);
 
   return null;
 };
+
+/** Removable chip row for elements referenced via "Ask AI" — sits where ComposerAttachments does, above the input. */
+const ComposerNodeReferences: FC = () => {
+  const references = useComposerReferencesStore((state) => state.references);
+  const removeReference = useComposerReferencesStore((state) => state.removeReference);
+  if (!references.length) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1 self-start">
+      {references.map((reference) => (
+        <Badge key={reference.id} variant="info" size="sm" className="text-[13px]">
+          <NodeReferenceIcon />
+          {reference.label}
+          <button
+            type="button"
+            onClick={() => removeReference(reference.id)}
+            aria-label={`Remove reference to ${reference.label}`}
+            className="-mr-0.5 ml-0.5 flex items-center rounded-full p-0.5 hover:bg-blue-200/60 dark:hover:bg-blue-800/60"
+          >
+            <XIcon className="size-2.5" />
+          </button>
+        </Badge>
+      ))}
+    </div>
+  );
+};
+
+/**
+ * Wraps `unstable_useComposerInput`'s send so any attached node-reference
+ * chips are spliced into the outgoing text as `:node[...]{name=...}`
+ * directives right before sending — `setText` commits synchronously
+ * (flushTapSync), so `send()` right after sees the updated value.
+ */
+function useSendWithReferences() {
+  const { value, setText, send } = unstable_useComposerInput();
+  const references = useComposerReferencesStore((state) => state.references);
+  const clearReferences = useComposerReferencesStore((state) => state.clearReferences);
+  return (options?: { steer?: boolean }) => {
+    if (references.length) {
+      const prefix = references.map(serializeNodeDirective).filter(Boolean).join(" ");
+      if (prefix) setText(value ? `${prefix} ${value}` : `${prefix} `);
+      clearReferences();
+    }
+    send(options);
+  };
+}
 
 const ComposerAction: FC<{
   briefActive?: boolean;
   modelId: string;
   onModelChange: (id: string) => void;
 }> = ({ briefActive = false, modelId, onModelChange }) => {
-  const aui = useAui();
+  const send = useSendWithReferences();
   const canSend = useAuiState((s) => s.composer.canSend);
   const isRunning = useAuiState((s) => s.thread.isRunning);
 
@@ -175,7 +225,7 @@ const ComposerAction: FC<{
             type="button"
             variant="default"
             size="icon"
-            onClick={() => aui.composer.send({ steer: true })}
+            onClick={() => send({ steer: true })}
             className="aui-composer-steer size-7 rounded-full"
             aria-label="Stop generating and send this message now"
           >
@@ -193,7 +243,7 @@ const ComposerAction: FC<{
           variant="default"
           size="icon"
           disabled={!canSend}
-          onClick={() => aui.composer.send({ steer: false })}
+          onClick={() => send({ steer: false })}
           className="aui-composer-send size-7 rounded-full"
           aria-label={isRunning ? "Add message to queue" : "Send message"}
         >
@@ -223,7 +273,7 @@ export const Composer: FC = () => {
     setGenerationMode(activeSession.id, isAgentOption ? "agentic" : "structured");
     if (!isAgentOption) setSelectedModelId(id);
   };
-  const aui = useAui();
+  const send = useSendWithReferences();
 
   return (
     <ComposerPrimitive.Root
@@ -235,7 +285,7 @@ export const Composer: FC = () => {
         // only the explicit "stop and send" action (ComposerAction below)
         // should steer.
         event.preventDefault();
-        aui.composer.send({ steer: false });
+        send({ steer: false });
       }}
     >
       <CampaignBriefEditor brief={brief} setBrief={setBrief} />
@@ -252,6 +302,7 @@ export const Composer: FC = () => {
               Editing: {sectionLabel(target)}
             </div>
           )}
+          <ComposerNodeReferences />
           <ComposerAttachments />
           <ComposerQueueList />
           <ComposerPrimitive.Input

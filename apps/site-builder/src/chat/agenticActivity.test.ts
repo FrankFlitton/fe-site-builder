@@ -43,7 +43,7 @@ describe("agenticTitleFromPrompt", () => {
   });
 
   it("strips node references embedded in a select-mode prompt", () => {
-    expect(agenticTitleFromPrompt('for :node[Hero]{id="abc"} a bakery')).toBe("bakery");
+    expect(agenticTitleFromPrompt("for :node[Hero]{name=abc} a bakery")).toBe("bakery");
   });
 
   it("ignores a 'for' clause in a later sentence, using the first sentence's subject instead", () => {
